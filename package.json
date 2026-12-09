@@ -23,12 +23,17 @@
   },
   "keywords": [
     "claude-code",
+    "claude-code-statusline",
     "codex",
+    "gemini-cli",
+    "opencode",
+    "deepseek",
     "llm",
     "tokens",
     "cost",
     "usage",
     "ai-agents",
+    "ai-coding",
     "cli",
     "dashboard"
   ],

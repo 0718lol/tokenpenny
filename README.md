@@ -9,12 +9,21 @@
 **看清你的 AI 编程 Agent 把 token 和钱花在了哪里 —— 一条命令，全家桶，任务级归因。**
 
 <p align="center">
-  <img src="docs/demo.svg" alt="tokenpenny demo" width="720">
+  <img src="docs/demo.gif" alt="tokenpenny animated demo: overview, PR cost attribution, live 5h watch and Claude Code statusline" width="760">
 </p>
 
-> ccusage knows how much you spent on Claude Code. tokenpenny knows where it went — across every agent you use — and how to spend less.
+> **ccusage** knows how much you spent on Claude Code. **tokenpenny** knows *where* it went — across **every** coding agent you use — down to the exact branch and pull request.
 >
-> ccusage 知道你在 Claude Code 上花了多少；tokenpenny 知道这些钱花到了哪里、怎么省。
+> **ccusage** 知道你在 Claude Code 上花了多少；**tokenpenny** 知道这些钱花到了**哪个项目、哪个分支、哪个 PR**，覆盖你本机全部编程 Agent。
+
+| Capability | `ccusage` | `tokenpenny` |
+| --- | :---: | :---: |
+| Claude Code usage & 5h billing blocks | ✅ | ✅ |
+| Codex · Gemini CLI · OpenCode · DeepSeek Harness | ❌ | ✅ |
+| Branch & PR attribution (`--by branch` / `--by pr`, 100% offline git) | ❌ | ✅ |
+| Live burn-rate dashboard (`watch`) & Claude Code `statusline` | ✅ | ✅ |
+| 2,800+ offline model prices + custom proxy overrides + honest unpriced flags | Partial | ✅ |
+| 100% local · zero config · zero API keys (`npx tokenpenny`) | ✅ | ✅ |
 
 One command, zero config, 100% local: tokenpenny reads the session logs your coding agents already write to disk. No daemon, no API keys, nothing leaves your machine.
 
