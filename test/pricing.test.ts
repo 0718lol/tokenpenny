@@ -70,3 +70,21 @@ test('unmatched models stay unpriced — never guessed', () => {
   assert.equal(priceFor('totally-made-up-model-xyz'), null);
   assert.equal(priceFor(null), null);
 });
+
+test('Opus 4.5+ uses $5/$25 pricing while legacy Opus 4/4.1 keeps $15/$75', () => {
+  assert.deepEqual(priceFor('claude-opus-4-5'), { input: 5, output: 25, cacheRead: 0.5, cacheWrite: 6.25 });
+  assert.deepEqual(priceFor('claude-opus-4-6'), { input: 5, output: 25, cacheRead: 0.5, cacheWrite: 6.25 });
+  assert.deepEqual(priceFor('claude-opus-4-6-20260205'), { input: 5, output: 25, cacheRead: 0.5, cacheWrite: 6.25 });
+  assert.deepEqual(priceFor('claude-opus-4-7'), { input: 5, output: 25, cacheRead: 0.5, cacheWrite: 6.25 });
+  assert.deepEqual(priceFor('claude-opus-4'), { input: 15, output: 75, cacheRead: 1.5, cacheWrite: 18.75 });
+  assert.deepEqual(priceFor('claude-opus-4-1-20250805'), { input: 15, output: 75, cacheRead: 1.5, cacheWrite: 18.75 });
+});
+
+test('exact snapshot prices beat broad curated regex defaults', () => {
+  setPriceSnapshot({ 'claude-sonnet-4-9': { input: 2, output: 10, cacheRead: 0.2, cacheWrite: 2.5 } });
+  try {
+    assert.deepEqual(priceFor('claude-sonnet-4-9'), { input: 2, output: 10, cacheRead: 0.2, cacheWrite: 2.5 });
+  } finally {
+    setPriceSnapshot(null);
+  }
+});

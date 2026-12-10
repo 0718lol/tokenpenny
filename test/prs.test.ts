@@ -115,3 +115,23 @@ test('events without a mapped PR fall back honestly', { skip: !hasGit }, () => {
   const keys = agg.groups.map((g) => g.key).sort();
   assert.deepEqual(keys, ['(no PR) some-branch', 'unknown']);
 });
+
+test('fork PRs merged from user/main do not hijack the base repo main branch', { skip: !hasGit }, () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), 'tokenpenny-pr-main-'));
+  const g = (cmd: string) => execSync(`git -C ${dir} ${cmd}`, { stdio: 'pipe' });
+  try {
+    execSync(`git init -q -b main ${dir}`, { stdio: 'pipe' });
+    g('config user.email test@example.com');
+    g('config user.name test');
+    g('commit --allow-empty -m init');
+    g('checkout -q -b fork-work');
+    g('commit --allow-empty -m work');
+    g('checkout -q main');
+    g('merge -q --no-ff fork-work -m "Merge pull request #7 from contributor/main" -m "Fork main PR"');
+    const refs = scanProjectPRs(dir);
+    assert.equal(refs.get('main'), undefined);
+    assert.equal(refs.get('contributor/main')?.number, 7);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

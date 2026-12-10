@@ -6,14 +6,15 @@ import { fileURLToPath } from 'node:url';
 /**
  * List prices in USD per 1M tokens.
  *
- * Two layers, first match wins:
- *   1. the hand-curated table below (models we verified ourselves)
- *   2. the vendored LiteLLM pricing snapshot (data/model-prices.json,
- *      refreshed monthly by CI — see scripts/update-prices.mjs)
+ * Layered lookup, first match wins:
+ *   1. user overrides from ./.tokenpenny.json or ~/.tokenpenny.json
+ *   2. exact match in the vendored LiteLLM pricing snapshot
+ *      (data/model-prices.json, refreshed monthly by CI)
+ *   3. the hand-curated family defaults below (verified Claude tiers)
+ *   4. longest-prefix suffix match in the LiteLLM snapshot (strips provider
+ *      prefixes like "azure_ai/grok-4" with a boundary check so "grok-4"
+ *      never prices "grok-40")
  *
- * Snapshot keys carry provider prefixes (e.g. "azure_ai/grok-4"), so lookup
- * falls back to longest-prefix matching over a suffix index (key minus its
- * provider path), with a boundary check so "grok-4" never prices "grok-40".
  * Anything unmatched returns null — callers must surface that as "unpriced",
  * never guess.
  */
@@ -26,7 +27,9 @@ export interface ModelPrice {
 }
 
 const PRICES: Array<{ match: RegExp; price: ModelPrice }> = [
-  { match: /^claude-opus-4/, price: { input: 15, output: 75, cacheRead: 1.5, cacheWrite: 18.75 } },
+  // Opus 4.5+ dropped from $15/$75 to $5/$25; check newer minor versions before legacy Opus 4/4.1.
+  { match: /^claude-opus-4[.-](?:[5-9]|\d{2,})(?:$|[.-])/, price: { input: 5, output: 25, cacheRead: 0.5, cacheWrite: 6.25 } },
+  { match: /^claude-opus-4(?:$|-(?:0|1|2025)(?:$|-))/, price: { input: 15, output: 75, cacheRead: 1.5, cacheWrite: 18.75 } },
   { match: /^claude-sonnet-4/, price: { input: 3, output: 15, cacheRead: 0.3, cacheWrite: 3.75 } },
   { match: /^claude-haiku-4/, price: { input: 1, output: 5, cacheRead: 0.1, cacheWrite: 1.25 } },
   { match: /^claude-3-5-haiku/, price: { input: 0.8, output: 4, cacheRead: 0.08, cacheWrite: 1 } },
@@ -92,27 +95,28 @@ function buildSuffixIndex(): Map<string, SnapshotEntry> {
   return suffixes;
 }
 
-function fromSnapshot(model: string): ModelPrice | null {
+function exactFromSnapshot(model: string): ModelPrice | null {
+  loadSnapshot();
+  const hit = (exact ?? new Map()).get(model);
+  return hit ? toModelPrice(hit) : null;
+}
+
+function suffixFromSnapshot(model: string): ModelPrice | null {
   loadSnapshot();
   const cached = memo.get(model);
   if (cached !== undefined) return cached;
 
   let result: ModelPrice | null = null;
-  const hit = (exact ?? new Map()).get(model);
-  if (hit) {
-    result = toModelPrice(hit);
-  } else {
-    let best: string | null = null;
-    for (const candidate of buildSuffixIndex().keys()) {
-      if (candidate.length < 3) continue;
-      if (!model.startsWith(candidate)) continue;
-      // Boundary check: "grok-4" may match "grok-4.6" but never "grok-40"
-      const next = model.charAt(candidate.length);
-      if (model.length > candidate.length && next !== '-' && next !== '.') continue;
-      if (best === null || candidate.length > best.length) best = candidate;
-    }
-    if (best !== null) result = toModelPrice(buildSuffixIndex().get(best)!);
+  let best: string | null = null;
+  for (const candidate of buildSuffixIndex().keys()) {
+    if (candidate.length < 3) continue;
+    if (!model.startsWith(candidate)) continue;
+    // Boundary check: "grok-4" may match "grok-4.6" but never "grok-40"
+    const next = model.charAt(candidate.length);
+    if (model.length > candidate.length && next !== '-' && next !== '.') continue;
+    if (best === null || candidate.length > best.length) best = candidate;
   }
+  if (best !== null) result = toModelPrice(buildSuffixIndex().get(best)!);
   memo.set(model, result);
   return result;
 }
@@ -132,9 +136,11 @@ export function priceFor(model: string | null): ModelPrice | null {
   if (!model) return null;
   const override = loadOverrides().get(model);
   if (override) return override;
+  const exactHit = exactFromSnapshot(model);
+  if (exactHit) return exactHit;
   const entry = PRICES.find((p) => p.match.test(model));
   if (entry) return entry.price;
-  return fromSnapshot(model);
+  return suffixFromSnapshot(model);
 }
 
 /**

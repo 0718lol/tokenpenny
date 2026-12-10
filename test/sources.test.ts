@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { detectSources, loadEvents, SOURCES, SourceLoadError, type AgentSource } from '../src/sources/index.js';
+import { dedupeEvents, detectSources, loadEvents, SOURCES, SourceLoadError, type AgentSource } from '../src/sources/index.js';
 import { inspectSources } from '../src/commands/doctor.js';
 import { parseLine as parseDshLine } from '../src/sources/dsh.js';
 import { collectEvents as collectGeminiEvents } from '../src/sources/gemini-cli.js';
@@ -34,6 +34,9 @@ test('labels all sources with a verified parser', () => {
 });
 
 test('raises a structured error when a detected source cannot be read', async () => {
+  const empty = mkdtempSync(path.join(os.tmpdir(), 'tokenpenny-home-'));
+  const prev = process.env.HOME;
+  process.env.HOME = empty;
   const source = SOURCES[0];
   const originalDetected = source.isDetected;
   const originalCollect = source.collectEvents;
@@ -48,7 +51,42 @@ test('raises a structured error when a detected source cannot be read', async ()
   } finally {
     source.isDetected = originalDetected;
     source.collectEvents = originalCollect;
+    process.env.HOME = prev;
+    rmSync(empty, { recursive: true, force: true });
   }
+});
+
+test('dedupeEvents keeps the final streamed chunk with highest output tokens', () => {
+  const deduped = dedupeEvents([
+    {
+      source: 'claude-code',
+      sessionId: 's1',
+      messageId: 'msg_stream',
+      projectPath: '/tmp/p',
+      gitBranch: 'main',
+      model: 'claude-opus-4-6',
+      timestamp: '2026-08-30T00:00:01Z',
+      inputTokens: 1000,
+      outputTokens: 3,
+      cacheReadTokens: 0,
+      cacheWriteTokens: 0,
+    },
+    {
+      source: 'claude-code',
+      sessionId: 's1',
+      messageId: 'msg_stream',
+      projectPath: '/tmp/p',
+      gitBranch: 'main',
+      model: 'claude-opus-4-6',
+      timestamp: '2026-08-30T00:00:05Z',
+      inputTokens: 1000,
+      outputTokens: 1800,
+      cacheReadTokens: 0,
+      cacheWriteTokens: 0,
+    },
+  ]);
+  assert.equal(deduped.length, 1);
+  assert.equal(deduped[0].outputTokens, 1800);
 });
 
 test('detects nothing when HOME is empty', async () => {

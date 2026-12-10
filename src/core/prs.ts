@@ -41,11 +41,10 @@ function findGitRoot(start: string): string | null {
   return null;
 }
 
-export function scanProjectPRs(projectPath: string): Map<string, PRRef> {
-  const map = new Map<string, PRRef>();
-  const root = findGitRoot(projectPath);
-  if (!root) return map;
+const DEFAULT_BRANCHES = new Set(['main', 'master', 'develop', 'dev']);
 
+function scanGitRootPRs(root: string): Map<string, PRRef> {
+  const map = new Map<string, PRRef>();
   let out: Buffer;
   try {
     out = execFileSync(
@@ -68,9 +67,16 @@ export function scanProjectPRs(projectPath: string): Map<string, PRRef> {
     const number = Number(m[1]);
     const refspec = m[2].trim();
     // Same-repo merges read "from feat/cool"; fork merges "from owner/feat/cool".
+    // Never map a stripped default branch ("from forkuser/main" -> "main")
+    // onto the base repo's default branch, or unrelated commits get misattributed.
     const candidates = [refspec];
     const slash = refspec.indexOf('/');
-    if (slash !== -1) candidates.push(refspec.slice(slash + 1));
+    if (slash !== -1) {
+      const stripped = refspec.slice(slash + 1);
+      if (stripped && !DEFAULT_BRANCHES.has(stripped)) {
+        candidates.push(stripped);
+      }
+    }
     // git log is newest-first, so the first hit per branch is the latest PR.
     const title = body.split('\n').map((s) => s.trim()).find(Boolean) ?? null;
     for (const branch of candidates) {
@@ -80,18 +86,31 @@ export function scanProjectPRs(projectPath: string): Map<string, PRRef> {
   return map;
 }
 
+export function scanProjectPRs(projectPath: string): Map<string, PRRef> {
+  const root = findGitRoot(projectPath);
+  if (!root) return new Map();
+  return scanGitRootPRs(root);
+}
+
 /**
- * Fill prNumber/prTitle on events using local git history, keyed per project
+ * Fill prNumber/prTitle on events using local git history, keyed per git root
  * and scanned lazily. Events without a branch or a mapped PR pass through.
  */
 export function enrichWithPRs(events: UsageEvent[]): UsageEvent[] {
-  const cache = new Map<string, Map<string, PRRef>>();
+  const rootCache = new Map<string, string | null>();
+  const refCache = new Map<string, Map<string, PRRef>>();
   return events.map((e) => {
     if (!e.gitBranch || !e.projectPath) return e;
-    let refs = cache.get(e.projectPath);
+    let root = rootCache.get(e.projectPath);
+    if (root === undefined) {
+      root = findGitRoot(e.projectPath);
+      rootCache.set(e.projectPath, root);
+    }
+    if (!root) return e;
+    let refs = refCache.get(root);
     if (!refs) {
-      refs = scanProjectPRs(e.projectPath);
-      cache.set(e.projectPath, refs);
+      refs = scanGitRootPRs(root);
+      refCache.set(root, refs);
     }
     const ref = refs.get(e.gitBranch);
     return ref ? { ...e, prNumber: ref.number, prTitle: ref.title } : e;

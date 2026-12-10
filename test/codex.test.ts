@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { collectEvents } from '../src/sources/codex.js';
+import { collectEvents, parseLine } from '../src/sources/codex.js';
 import { aggregate } from '../src/core/aggregate.js';
 import { setPriceSnapshot } from '../src/core/pricing.js';
 
@@ -51,4 +51,23 @@ test('aggregates codex events and flags unpriced models', async () => {
   assert.deepEqual(agg.unknownModels, ['codex-auto-review']);
   assert.equal(agg.groups[0].key, 'gpt-5.6-sol');
   assert.ok(Math.abs(agg.groups[0].costUSD - 0.0165) < 1e-9);
+  const unpricedGroup = agg.groups.find((g) => g.key === 'codex-auto-review')!;
+  assert.equal(unpricedGroup.unknownModelRequests, 1);
+});
+
+test('skips repeated token_count pings with identical total_token_usage', () => {
+  const state = { sessionId: 's1', cwd: '/tmp/p', model: 'gpt-5.6-sol' };
+  const line = JSON.stringify({
+    timestamp: '2026-08-12T10:00:14.000Z',
+    type: 'event_msg',
+    payload: {
+      type: 'token_count',
+      info: {
+        total_token_usage: { input_tokens: 1000, cached_input_tokens: 0, output_tokens: 50, total_tokens: 1050 },
+        last_token_usage: { input_tokens: 1000, cached_input_tokens: 0, output_tokens: 50, total_tokens: 1050 },
+      },
+    },
+  });
+  assert.ok(parseLine(line, state));
+  assert.equal(parseLine(line, state), null);
 });

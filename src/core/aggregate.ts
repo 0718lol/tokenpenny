@@ -70,8 +70,21 @@ export function parseSince(value: string | undefined): string | null {
     return new Date(ms).toISOString();
   }
   const date = /^\d{4}-\d{2}-\d{2}$/.exec(value);
-  if (date) return new Date(`${value}T00:00:00Z`).toISOString();
+  if (date) {
+    const parsed = new Date(`${value}T00:00:00Z`);
+    if (!isNaN(parsed.getTime()) && parsed.toISOString().startsWith(`${value}T`)) {
+      return parsed.toISOString();
+    }
+  }
   throw new Error(`Invalid --since value: "${value}" (use e.g. 7d, 30d, or 2026-08-01)`);
+}
+
+function isOnOrAfter(timestamp: string, since: string, sinceMs: number): boolean {
+  const tsMs = Date.parse(timestamp);
+  if (!isNaN(tsMs) && !isNaN(sinceMs)) {
+    return tsMs >= sinceMs;
+  }
+  return timestamp >= since;
 }
 
 export function aggregate(
@@ -79,7 +92,8 @@ export function aggregate(
   groupBy: GroupBy,
   since: string | null,
 ): Aggregates {
-  const filtered = since ? events.filter((e) => e.timestamp >= since) : events;
+  const sinceMs = since ? Date.parse(since) : NaN;
+  const filtered = since ? events.filter((e) => isOnOrAfter(e.timestamp, since, sinceMs)) : events;
 
   const totals = EMPTY_TOTALS();
   const groups = new Map<string, Totals>();
@@ -103,10 +117,12 @@ export function aggregate(
       t.cacheReadTokens += e.cacheReadTokens;
       t.cacheWriteTokens += e.cacheWriteTokens;
       t.costUSD += c;
+      if (cost === null) {
+        t.unknownModelRequests++;
+      }
     }
-    if (cost === null) {
-      totals.unknownModelRequests++;
-      if (e.model) unknownModels.add(e.model);
+    if (cost === null && e.model) {
+      unknownModels.add(e.model);
     }
   }
 

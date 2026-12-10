@@ -39,6 +39,18 @@ interface RolloutState {
   sessionId: string | null;
   cwd: string | null;
   model: string | null;
+  lastTotalKey?: string | null;
+}
+
+function totalUsageKey(t: TokenUsage | undefined): string | null {
+  if (!t) return null;
+  return [
+    t.input_tokens ?? 0,
+    t.cached_input_tokens ?? 0,
+    t.cache_write_input_tokens ?? 0,
+    t.output_tokens ?? 0,
+    t.total_tokens ?? 0,
+  ].join(':');
 }
 
 export function parseLine(line: string, state: RolloutState, source = 'codex'): UsageEvent | null {
@@ -62,6 +74,12 @@ export function parseLine(line: string, state: RolloutState, source = 'codex'): 
   }
 
   if (d.type === 'event_msg' && d.payload?.type === 'token_count') {
+    // Codex re-emits token_count snapshots on status/rate-limit updates with
+    // identical total_token_usage; skip those repeats so turns are not double-counted.
+    const totalKey = totalUsageKey(d.payload.info?.total_token_usage);
+    if (totalKey !== null && totalKey === state.lastTotalKey) {
+      return null;
+    }
     const u = d.payload.info?.last_token_usage;
     if (!u) return null;
     const cached = u.cached_input_tokens ?? 0;
@@ -79,10 +97,22 @@ export function parseLine(line: string, state: RolloutState, source = 'codex'): 
       cacheWriteTokens: u.cache_write_input_tokens ?? 0,
     };
     const sum = e.inputTokens + e.outputTokens + e.cacheReadTokens + e.cacheWriteTokens;
-    return sum > 0 && e.timestamp ? e : null;
+    if (sum > 0 && e.timestamp) {
+      if (totalKey !== null) state.lastTotalKey = totalKey;
+      return e;
+    }
+    return null;
   }
 
   return null;
+}
+
+interface TokenUsage {
+  input_tokens?: number;
+  cached_input_tokens?: number;
+  cache_write_input_tokens?: number;
+  output_tokens?: number;
+  total_tokens?: number;
 }
 
 interface RolloutLine {
@@ -95,12 +125,8 @@ interface RolloutLine {
     cwd?: string;
     model?: string;
     info?: {
-      last_token_usage?: {
-        input_tokens?: number;
-        cached_input_tokens?: number;
-        cache_write_input_tokens?: number;
-        output_tokens?: number;
-      };
+      total_token_usage?: TokenUsage;
+      last_token_usage?: TokenUsage;
     };
   };
 }

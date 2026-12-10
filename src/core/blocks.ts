@@ -24,7 +24,7 @@ export function buildBlocks(events: UsageEvent[], windowHours = 5): UsageBlock[]
   const windowMs = windowHours * 3_600_000;
   const sorted = events
     .filter((e) => e.timestamp && !isNaN(Date.parse(e.timestamp)))
-    .sort((a, b) => a.timestamp.localeCompare(b.timestamp));
+    .sort((a, b) => Date.parse(a.timestamp) - Date.parse(b.timestamp));
 
   const blocks: UsageBlock[] = [];
   let cur: UsageBlock | null = null;

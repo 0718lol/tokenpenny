@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { collectEvents } from '../src/sources/claude-code.js';
-import { aggregate, filterProject } from '../src/core/aggregate.js';
+import { aggregate, filterProject, parseSince } from '../src/core/aggregate.js';
 import { eventCost, priceFor } from '../src/core/pricing.js';
 import { setPriceSnapshot } from '../src/core/pricing.js';
 import { renderReport } from '../src/core/format.js';
@@ -117,4 +117,30 @@ test('filters to a single project by name or path', async () => {
 
   assert.equal(filterProject(events, '/Users/dev/proj-beta').length, 1);
   assert.equal(filterProject(events, 'does-not-exist').length, 0);
+});
+
+test('parseSince rejects invalid calendar dates and compares timezone offsets numerically', () => {
+  assert.throws(() => parseSince('2026-99-99'), /Invalid --since/);
+  assert.throws(() => parseSince('2026-02-31'), /Invalid --since/);
+  const agg = aggregate(
+    [
+      {
+        source: 'claude-code',
+        sessionId: 's1',
+        messageId: 'm-tz',
+        projectPath: '/tmp/p',
+        gitBranch: 'main',
+        model: 'claude-sonnet-4-5',
+        // 2026-08-02T01:00:00+08:00 === 2026-08-01T17:00:00Z (before 2026-08-02T00:00:00Z)
+        timestamp: '2026-08-02T01:00:00+08:00',
+        inputTokens: 100,
+        outputTokens: 50,
+        cacheReadTokens: 0,
+        cacheWriteTokens: 0,
+      },
+    ],
+    'day',
+    '2026-08-02T00:00:00Z',
+  );
+  assert.equal(agg.totals.requests, 0);
 });

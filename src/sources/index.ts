@@ -93,6 +93,46 @@ export async function detectSources(): Promise<SourceInfo[]> {
   );
 }
 
+function totalTokens(e: UsageEvent): number {
+  return e.inputTokens + e.outputTokens + e.cacheReadTokens + e.cacheWriteTokens;
+}
+
+/**
+ * Deduplicate streamed continuations sharing the same provider message id.
+ *
+ * Streaming logs (e.g. Claude Code JSONL) emit multiple assistant lines with
+ * the same message.id where earlier chunks only hold partial output_tokens and
+ * the final chunk carries the complete billable total. Keep the highest-usage
+ * (or latest on ties) record per (source, messageId) while preserving order.
+ */
+export function dedupeEvents(events: UsageEvent[]): UsageEvent[] {
+  const bestIndex = new Map<string, number>();
+  const out: UsageEvent[] = [];
+
+  for (const e of events) {
+    if (!e.messageId) {
+      out.push(e);
+      continue;
+    }
+    const key = `${e.source}:${e.messageId}`;
+    const existingIdx = bestIndex.get(key);
+    if (existingIdx === undefined) {
+      bestIndex.set(key, out.length);
+      out.push(e);
+      continue;
+    }
+    const prev = out[existingIdx];
+    const shouldReplace =
+      e.outputTokens > prev.outputTokens ||
+      (e.outputTokens === prev.outputTokens && totalTokens(e) >= totalTokens(prev));
+    if (shouldReplace) {
+      out[existingIdx] = e;
+    }
+  }
+
+  return out;
+}
+
 /** Collect events from all detected sources, deduped by provider message id. */
 export async function loadEvents(): Promise<UsageEvent[]> {
   const all: UsageEvent[] = [];
@@ -110,12 +150,5 @@ export async function loadEvents(): Promise<UsageEvent[]> {
     throw new SourceLoadError(failures);
   }
 
-  const seen = new Set<string>();
-  return all.filter((e) => {
-    if (!e.messageId) return true;
-    const key = `${e.source}:${e.messageId}`;
-    if (seen.has(key)) return false;
-    seen.add(key);
-    return true;
-  });
+  return dedupeEvents(all);
 }
