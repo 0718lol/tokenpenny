@@ -132,15 +132,33 @@ function toModelPrice(e: SnapshotEntry): ModelPrice | null {
   return price;
 }
 
-export function priceFor(model: string | null): ModelPrice | null {
-  if (!model) return null;
-  const override = loadOverrides().get(model);
-  if (override) return override;
+function lookupWithoutOverrides(model: string): ModelPrice | null {
   const exactHit = exactFromSnapshot(model);
   if (exactHit) return exactHit;
   const entry = PRICES.find((p) => p.match.test(model));
   if (entry) return entry.price;
   return suffixFromSnapshot(model);
+}
+
+export function priceFor(model: string | null): ModelPrice | null {
+  if (!model) return null;
+  const override = loadOverrides().get(model);
+  if (override) return override;
+  const direct = lookupWithoutOverrides(model);
+  if (direct) return direct;
+  // Support proxy/OpenRouter vendor-prefixed names (e.g. "anthropic/claude-sonnet-4-5")
+  const slash = model.lastIndexOf('/');
+  if (slash !== -1 && slash + 1 < model.length) {
+    const bare = model.slice(slash + 1);
+    const bareOverride = loadOverrides().get(bare);
+    if (bareOverride) return bareOverride;
+    return lookupWithoutOverrides(bare);
+  }
+  return null;
+}
+
+function finiteNonNegative(v: unknown): number | undefined {
+  return typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : undefined;
 }
 
 /**
@@ -160,12 +178,17 @@ function loadOverrides(): Map<string, ModelPrice> {
         prices?: Record<string, ModelPrice>;
       };
       for (const [model, price] of Object.entries(parsed.prices ?? {})) {
-        if (!price || (price.input == null && price.output == null)) continue;
+        if (!price || typeof price !== 'object') continue;
+        const input = finiteNonNegative(price.input);
+        const output = finiteNonNegative(price.output);
+        if (input === undefined && output === undefined) continue;
+        const cacheRead = finiteNonNegative(price.cacheRead);
+        const cacheWrite = finiteNonNegative(price.cacheWrite);
         overrides.set(model, {
-          input: price.input ?? 0,
-          output: price.output ?? 0,
-          ...(price.cacheRead != null && { cacheRead: price.cacheRead }),
-          ...(price.cacheWrite != null && { cacheWrite: price.cacheWrite }),
+          input: input ?? 0,
+          output: output ?? 0,
+          ...(cacheRead !== undefined && { cacheRead }),
+          ...(cacheWrite !== undefined && { cacheWrite }),
         });
       }
       break; // first existing config wins

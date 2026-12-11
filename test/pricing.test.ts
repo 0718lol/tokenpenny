@@ -88,3 +88,14 @@ test('exact snapshot prices beat broad curated regex defaults', () => {
     setPriceSnapshot(null);
   }
 });
+
+test('vendor-prefixed proxy model names fall back cleanly to base model price', () => {
+  assert.deepEqual(
+    priceFor('openrouter/anthropic/claude-sonnet-4-5'),
+    { input: 3, output: 15, cacheRead: 0.3, cacheWrite: 3.75 },
+  );
+  assert.deepEqual(
+    priceFor('anthropic/claude-opus-4-6-20260205'),
+    { input: 5, output: 25, cacheRead: 0.5, cacheWrite: 6.25 },
+  );
+});
