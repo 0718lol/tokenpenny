@@ -1,15 +1,24 @@
 {
   "name": "tokenpenny",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "description": "See where your AI coding agents' tokens and dollars actually go — one command, every agent, task-level attribution. 看清你的 AI 编程 Agent 把 token 和钱花在了哪里。",
   "type": "module",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/0718lol/tokenpenny.git"
+  },
+  "homepage": "https://github.com/0718lol/tokenpenny#readme",
+  "bugs": {
+    "url": "https://github.com/0718lol/tokenpenny/issues"
+  },
   "bin": {
     "tokenpenny": "dist/index.js"
   },
   "files": [
     "dist",
     "data",
-    "README.md"
+    "README.md",
+    "LICENSE"
   ],
   "engines": {
     "node": ">=22.5"
@@ -19,7 +28,7 @@
     "dev": "tsx src/index.ts",
     "test": "tsc --noEmit && node --import tsx --test test/*.test.ts",
     "update-prices": "node scripts/update-prices.mjs",
-    "prepublishOnly": "npm run build"
+    "prepublishOnly": "npm run build && npm test"
   },
   "keywords": [
     "claude-code",
