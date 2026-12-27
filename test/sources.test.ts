@@ -3,9 +3,10 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { dedupeEvents, detectSources, loadEvents, SOURCES, SourceLoadError, type AgentSource } from '../src/sources/index.js';
+import zlib from 'node:zlib';
+import { dedupeEvents, detectSources, incompleteWarning, loadEvents, loadEventsPartial, SOURCES, SourceLoadError, type AgentSource } from '../src/sources/index.js';
 import { inspectSources } from '../src/commands/doctor.js';
-import { parseLine as parseDshLine } from '../src/sources/dsh.js';
+import { collectEvents as collectDshEvents, decompressZstd, parseLine as parseDshLine } from '../src/sources/dsh.js';
 import { collectEvents as collectGeminiEvents } from '../src/sources/gemini-cli.js';
 
 /**
@@ -167,4 +168,86 @@ test('doctor reports parsed event counts and source failures', async () => {
   assert.equal(result[0].events, 1);
   assert.equal(result[0].error, undefined);
   assert.equal(result[1].error, 'corrupt log');
+});
+
+/** Temporarily replace every registered source so loader tests stay hermetic. */
+async function withStubbedSources(stubs: Partial<Pick<AgentSource, 'isDetected' | 'collectEvents'>>[], fn: () => Promise<void>): Promise<void> {
+  const originals = SOURCES.map((s) => ({ isDetected: s.isDetected, collectEvents: s.collectEvents }));
+  SOURCES.forEach((s, i) => {
+    s.isDetected = stubs[i]?.isDetected ?? (async () => false);
+    s.collectEvents = stubs[i]?.collectEvents ?? (async () => []);
+  });
+  try {
+    await fn();
+  } finally {
+    SOURCES.forEach((s, i) => Object.assign(s, originals[i]));
+  }
+}
+
+test('partial load keeps readable sources and reports the broken one', async () => {
+  const event = { source: 'codex', sessionId: 's', messageId: null, projectPath: '/tmp/p', gitBranch: null, model: 'gpt-5', timestamp: '2026-08-30T00:00:00Z', inputTokens: 10, outputTokens: 5, cacheReadTokens: 0, cacheWriteTokens: 0 };
+  await withStubbedSources([
+    { isDetected: async () => true, collectEvents: async () => { throw new Error('fixture read failed'); } },
+    { isDetected: async () => true, collectEvents: async () => [event] },
+  ], async () => {
+    const result = await loadEventsPartial();
+    assert.deepEqual(result.events, [event]);
+    assert.deepEqual(result.failures, ['claude-code: fixture read failed']);
+    // strict loader still refuses to return partial data
+    await assert.rejects(loadEvents(), SourceLoadError);
+  });
+});
+
+test('partial load also survives a detection failure', async () => {
+  await withStubbedSources([
+    { isDetected: async () => { throw new Error('EACCES'); } },
+  ], async () => {
+    const result = await loadEventsPartial();
+    assert.deepEqual(result.events, []);
+    assert.deepEqual(result.failures, ['claude-code: EACCES']);
+  });
+});
+
+test('incomplete warning names failed sources and is silent when complete', () => {
+  assert.equal(incompleteWarning([]), null);
+  const warning = incompleteWarning(['dsh: cannot decompress x.zst']);
+  assert.ok(warning?.includes('dsh: cannot decompress x.zst'));
+  assert.ok(warning?.includes('--strict'));
+});
+
+const zstdCompressSync = (zlib as unknown as Record<string, unknown>).zstdCompressSync as ((b: Buffer) => Buffer) | undefined;
+
+test('reads zstd DSH sessions with built-in zlib, no zstd CLI needed', { skip: !zstdCompressSync && 'Node without built-in zstd' }, async () => {
+  const root = mkdtempSync(path.join(os.tmpdir(), 'tokenpenny-dsh-'));
+  const prevPath = process.env.PATH;
+  process.env.PATH = ''; // make sure the CLI fallback cannot be what succeeds
+  try {
+    const line = JSON.stringify({
+      type: 'assistant/message', time: 1_756_000_000_000,
+      data: { message: { id: 'zst-msg', source: { model: 'deepseek-chat' } }, usage: { inputTokens: 7, outputTokens: 3 } },
+    });
+    mkdirSync(path.join(root, 'sessions'), { recursive: true });
+    writeFileSync(path.join(root, 'sessions', 'session.v4.jsonl.zstd'), zstdCompressSync!(Buffer.from(line + '\n')));
+    const events = await collectDshEvents(root);
+    assert.equal(events.length, 1);
+    assert.equal(events[0].messageId, 'zst-msg');
+    assert.equal(events[0].sessionId, 'session.v4');
+  } finally {
+    process.env.PATH = prevPath;
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('explains how to fix zstd when neither built-in nor CLI is available', async () => {
+  const root = mkdtempSync(path.join(os.tmpdir(), 'tokenpenny-dsh-'));
+  const prevPath = process.env.PATH;
+  process.env.PATH = '';
+  try {
+    const file = path.join(root, 'broken.jsonl.zst');
+    writeFileSync(file, 'not really zstd');
+    await assert.rejects(decompressZstd(file, null), /needs Node\.js >= 22\.15 \(built-in zstd\) or the zstd CLI/);
+  } finally {
+    process.env.PATH = prevPath;
+    rmSync(root, { recursive: true, force: true });
+  }
 });

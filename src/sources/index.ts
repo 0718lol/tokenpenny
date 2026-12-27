@@ -133,22 +133,56 @@ export function dedupeEvents(events: UsageEvent[]): UsageEvent[] {
   return out;
 }
 
-/** Collect events from all detected sources, deduped by provider message id. */
-export async function loadEvents(): Promise<UsageEvent[]> {
+export interface LoadResult {
+  /** Events from every source that could be read, deduped by provider message id. */
+  events: UsageEvent[];
+  /** One "<source id>: <reason>" entry per detected source that failed to load. */
+  failures: string[];
+}
+
+/**
+ * Collect events from all detected sources without letting one broken source
+ * hide the others. Callers must surface `failures` so a partial report is
+ * never mistaken for a complete one.
+ */
+export async function loadEventsPartial(): Promise<LoadResult> {
   const all: UsageEvent[] = [];
   const failures: string[] = [];
   for (const source of SOURCES) {
-    if (!(await source.isDetected())) continue;
     try {
+      if (!(await source.isDetected())) continue;
       all.push(...(await source.collectEvents()));
     } catch (err) {
-      failures.push(`${source.id}: ${(err as Error).message}`);
+      failures.push(`${source.id}: ${err instanceof Error ? err.message : String(err)}`);
     }
   }
+  return { events: dedupeEvents(all), failures };
+}
 
+/**
+ * Strict variant: collect events from all detected sources, deduped by
+ * provider message id, and throw SourceLoadError if any source failed.
+ */
+export async function loadEvents(): Promise<UsageEvent[]> {
+  const { events, failures } = await loadEventsPartial();
   if (failures.length > 0) {
     throw new SourceLoadError(failures);
   }
+  return events;
+}
 
-  return dedupeEvents(all);
+/**
+ * Shared loader for commands: strict mode keeps the all-or-nothing contract,
+ * default mode returns partial data and lets the caller print a warning.
+ */
+export async function loadForCommand(strict = false): Promise<LoadResult> {
+  if (strict) return { events: await loadEvents(), failures: [] };
+  return loadEventsPartial();
+}
+
+/** Human-readable warning for a partial load, or null when complete. */
+export function incompleteWarning(failures: string[]): string | null {
+  if (failures.length === 0) return null;
+  return `Warning: incomplete usage data — skipped ${failures.length} source(s): ${failures.join('; ')}. ` +
+    `Totals below exclude them. Run 'tokenpenny doctor' for details, or pass --strict to fail instead.`;
 }

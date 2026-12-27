@@ -2,7 +2,7 @@ import type { GroupBy, UsageEvent } from '../types.js';
 import { aggregate, filterProject, parseSince } from '../core/aggregate.js';
 import { enrichWithPRs } from '../core/prs.js';
 import { renderReport } from '../core/format.js';
-import { loadEvents, SourceLoadError } from '../sources/index.js';
+import { incompleteWarning, loadForCommand, SourceLoadError } from '../sources/index.js';
 
 const GROUP_BY: GroupBy[] = [
   'project',
@@ -22,6 +22,7 @@ export interface ReportOptions {
   top?: string;
   json?: boolean;
   project?: string;
+  strict?: boolean;
 }
 
 export async function report(options: ReportOptions): Promise<void> {
@@ -32,8 +33,9 @@ export async function report(options: ReportOptions): Promise<void> {
   }
 
   let all: UsageEvent[];
+  let failures: string[];
   try {
-    all = await loadEvents();
+    ({ events: all, failures } = await loadForCommand(options.strict));
   } catch (error) {
     if (error instanceof SourceLoadError) {
       if (options.json) {
@@ -46,12 +48,21 @@ export async function report(options: ReportOptions): Promise<void> {
     }
     throw error;
   }
+  const warning = incompleteWarning(failures);
   if (all.length === 0) {
+    if (warning) console.error(warning);
+    if (options.json && failures.length > 0) {
+      console.log(JSON.stringify({ error: 'incomplete_data', failures }, null, 2));
+      process.exitCode = 2;
+      return;
+    }
     console.log('No usage events found. Detected no readable agent session logs.');
+    if (failures.length > 0) process.exitCode = 2;
     return;
   }
   const base = options.project ? filterProject(all, options.project) : all;
   if (base.length === 0) {
+    if (warning) console.error(warning);
     console.log(`No usage events found for project "${options.project}".`);
     return;
   }
@@ -65,8 +76,10 @@ export async function report(options: ReportOptions): Promise<void> {
   }
 
   if (options.json) {
-    console.log(JSON.stringify(agg, null, 2));
+    console.log(JSON.stringify({ ...agg, complete: failures.length === 0, failures }, null, 2));
   } else {
     console.log(renderReport(agg));
   }
+  // Printed last so it sits right under the totals instead of scrolling away.
+  if (warning) console.error(`\n${warning}`);
 }

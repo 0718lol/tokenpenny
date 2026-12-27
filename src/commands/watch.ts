@@ -1,7 +1,7 @@
-import { aggregate, parseSince } from '../core/aggregate.js';
+import { aggregate } from '../core/aggregate.js';
 import { buildBlocks } from '../core/blocks.js';
 import { fmtInt, fmtTokens, fmtUSD } from '../core/format.js';
-import { detectSources, loadEvents } from '../sources/index.js';
+import { detectSources, loadEventsPartial } from '../sources/index.js';
 import type { UsageEvent } from '../types.js';
 
 const CLEAR = '\x1b[2J\x1b[H';
@@ -32,7 +32,7 @@ function fmtDuration(ms: number): string {
 }
 
 async function renderOnce(detectedAgents: string, intervalSec: number): Promise<void> {
-  const events = await loadEvents();
+  const { events, failures } = await loadEventsPartial();
   const now = new Date();
   const todayKey = now.toISOString().slice(0, 10);
   const todays: UsageEvent[] = events.filter((e) => e.timestamp.slice(0, 10) === todayKey);
@@ -86,6 +86,10 @@ async function renderOnce(detectedAgents: string, intervalSec: number): Promise<
     lines.push('');
     lines.push(`? unpriced: ${allAgg.unknownModels.join(', ')}`);
   }
+  if (failures.length > 0) {
+    lines.push('');
+    lines.push(`⚠ incomplete — skipped: ${failures.join('; ')}`);
+  }
 
   process.stdout.write(CLEAR + lines.join('\n') + '\n');
 }
@@ -95,15 +99,22 @@ export async function watch(options: WatchOptions = {}): Promise<void> {
   const sources = await detectSources();
   const detectedAgents = sources.filter((s) => s.detected).map((s) => s.name).join(', ');
 
-  // Parse the since flag once up front so bad values fail fast (unused beyond
-  // validation today — the dashboard always shows today/week/all-time).
-  parseSince('30d');
-
   await renderOnce(detectedAgents, intervalSec);
   if (!process.stdout.isTTY) return; // piped/CI: render once, no loop
 
+  // Skip a tick while the previous render is still running, and keep the
+  // dashboard alive on transient errors instead of crashing the process.
+  let rendering = false;
   const timer = setInterval(() => {
-    void renderOnce(detectedAgents, intervalSec);
+    if (rendering) return;
+    rendering = true;
+    renderOnce(detectedAgents, intervalSec)
+      .catch((error) => {
+        process.stdout.write(`\n⚠ refresh failed: ${error instanceof Error ? error.message : String(error)}\n`);
+      })
+      .finally(() => {
+        rendering = false;
+      });
   }, intervalSec * 1000);
   process.on('SIGINT', () => {
     clearInterval(timer);

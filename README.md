@@ -46,6 +46,10 @@ npx tokenpenny doctor                       # parser diagnostics and event count
 
 Requires Node.js >= 22.5. Requires nothing else.
 
+If one agent's logs can't be read, tokenpenny still reports the others and prints a
+warning naming the skipped source (`--json` output carries `complete` / `failures`).
+Pass `--strict` to `report` / `blocks` to exit 2 instead of showing partial data.
+
 **Claude Code status line** — add to `~/.claude/settings.json`:
 
 ```json
@@ -81,7 +85,7 @@ Note the last line: models tokenpenny has no verified price for are **flagged, n
 |---|---|
 | Claude Code | ✅ shipped |
 | Codex (OpenAI) | ✅ shipped |
-| DeepSeek Harness (DSH) | ✅ shipped — parses durable JSONL usage events, including zstd artifacts when `zstd` is installed |
+| DeepSeek Harness (DSH) | ✅ shipped — parses durable JSONL usage events, including zstd artifacts (built-in on Node.js >= 22.15, otherwise falls back to the `zstd` CLI) |
 | OpenCode | ✅ shipped — reads assistant token accounting from the local SQLite store (Node.js >= 22.5) |
 | Gemini CLI | ✅ shipped — parses recorded session token summaries |
 

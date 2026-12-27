@@ -1,7 +1,7 @@
 import { aggregate } from '../core/aggregate.js';
 import { buildBlocks } from '../core/blocks.js';
 import { fmtUSD } from '../core/format.js';
-import { loadEvents } from '../sources/index.js';
+import { loadEventsPartial } from '../sources/index.js';
 
 /**
  * One-line summary for Claude Code's status line. Wire it up in
@@ -11,9 +11,11 @@ import { loadEvents } from '../sources/index.js';
  * everything shown comes from local usage data.
  */
 export async function statusline(): Promise<void> {
-  const events = await loadEvents();
+  // Never crash the status line: show what we could read and flag the rest.
+  const { events, failures } = await loadEventsPartial();
+  const partial = failures.length > 0 ? ` · ⚠ ${failures.length} source(s) unreadable` : '';
   if (events.length === 0) {
-    console.log('🪙 tokenpenny: no usage data found');
+    console.log(`🪙 tokenpenny: no usage data found${partial}`);
     return;
   }
 
@@ -35,6 +37,6 @@ export async function statusline(): Promise<void> {
   }
 
   console.log(
-    `🪙 ${fmtUSD(today.totals.costUSD)} today${blockPart} · Σ ${fmtUSD(allTime.costUSD)}`,
+    `🪙 ${fmtUSD(today.totals.costUSD)} today${blockPart} · Σ ${fmtUSD(allTime.costUSD)}${partial}`,
   );
 }

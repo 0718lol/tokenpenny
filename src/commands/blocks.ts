@@ -1,25 +1,45 @@
 import { aggregate, parseSince } from '../core/aggregate.js';
 import { buildBlocks, type UsageBlock } from '../core/blocks.js';
 import { fmtInt, fmtTokens, fmtUSD, table } from '../core/format.js';
-import { loadEvents } from '../sources/index.js';
-import type { Totals } from '../types.js';
+import { incompleteWarning, loadForCommand, SourceLoadError } from '../sources/index.js';
+import type { Totals, UsageEvent } from '../types.js';
 
 export interface BlocksOptions {
   since?: string;
   top?: string;
   json?: boolean;
+  strict?: boolean;
 }
 
 export async function blocks(options: BlocksOptions): Promise<void> {
   const since = parseSince(options.since ?? '30d');
-  const all = await loadEvents();
+  let all: UsageEvent[];
+  let failures: string[];
+  try {
+    ({ events: all, failures } = await loadForCommand(options.strict));
+  } catch (error) {
+    if (error instanceof SourceLoadError) {
+      if (options.json) {
+        console.log(JSON.stringify({ error: 'incomplete_data', failures: error.failures }, null, 2));
+      } else {
+        console.error(`Incomplete usage data: ${error.failures.join('; ')}`);
+      }
+      process.exitCode = 2;
+      return;
+    }
+    throw error;
+  }
+  const warning = incompleteWarning(failures);
   if (all.length === 0) {
+    if (warning) console.error(warning);
     console.log('No usage events found. Detected no readable agent session logs.');
+    if (failures.length > 0) process.exitCode = 2;
     return;
   }
   const events = since ? all.filter((e) => e.timestamp >= since) : all;
   const built = buildBlocks(events);
   if (built.length === 0) {
+    if (warning) console.error(warning);
     console.log('No usage events in the requested window.');
     return;
   }
@@ -41,6 +61,8 @@ export async function blocks(options: BlocksOptions): Promise<void> {
           windowHours: 5,
           activeLastBlock: active,
           blocks: built.map((b, i) => ({ ...b, active: i === built.length - 1 && active })),
+          complete: failures.length === 0,
+          failures,
         },
         null,
         2,
@@ -81,6 +103,7 @@ export async function blocks(options: BlocksOptions): Promise<void> {
       `? ${fmtInt(totals.unknownModelRequests)} requests on unpriced models — counted, costed at $0`,
     );
   }
+  if (warning) console.error(`\n${warning}`);
 }
 
 function totalsOf(blocks: UsageBlock[]): Totals {

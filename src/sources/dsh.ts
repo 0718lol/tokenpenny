@@ -1,6 +1,7 @@
 import { promises as fs } from 'node:fs';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
+import zlib from 'node:zlib';
 import os from 'node:os';
 import path from 'node:path';
 import type { UsageEvent } from '../types.js';
@@ -59,14 +60,48 @@ async function files(dir: string): Promise<string[]> {
   return output;
 }
 
+const MAX_DECOMPRESSED_BYTES = 256 * 1024 * 1024;
+
+type ZstdDecompress = (buf: Buffer, opts?: { maxOutputLength?: number }) => Promise<Buffer>;
+
+/**
+ * Node >= 22.15 / 23.8 ships zstd in node:zlib. Resolve it at runtime so older
+ * Node versions (and older @types/node) still work and fall back to the CLI.
+ * Exported for tests, which pass `null` to force the CLI fallback.
+ */
+export function builtinZstd(): ZstdDecompress | null {
+  const fn = (zlib as unknown as Record<string, unknown>).zstdDecompress;
+  return typeof fn === 'function' ? (promisify(fn) as unknown as ZstdDecompress) : null;
+}
+
+export async function decompressZstd(file: string, decompress: ZstdDecompress | null = builtinZstd()): Promise<string> {
+  let builtinError: unknown = null;
+  if (decompress) {
+    try {
+      const raw = await fs.readFile(file);
+      return (await decompress(raw, { maxOutputLength: MAX_DECOMPRESSED_BYTES })).toString('utf8');
+    } catch (error) {
+      builtinError = error; // corrupt frame or unsupported option: try the CLI before giving up
+    }
+  }
+  try {
+    const result = await execFileAsync('zstd', ['-q', '-d', '--stdout', '--', file], { maxBuffer: MAX_DECOMPRESSED_BYTES });
+    return result.stdout;
+  } catch (cliError) {
+    const name = path.basename(file);
+    if (builtinError) {
+      throw new Error(`cannot decompress ${name}: ${(builtinError as Error).message ?? builtinError}`);
+    }
+    const missing = (cliError as NodeJS.ErrnoException).code === 'ENOENT';
+    throw new Error(missing
+      ? `cannot decompress ${name}: needs Node.js >= 22.15 (built-in zstd) or the zstd CLI`
+      : `cannot decompress ${name}: ${(cliError as Error).message}`);
+  }
+}
+
 async function content(file: string): Promise<string> {
   if (!file.endsWith('.zst') && !file.endsWith('.zstd')) return fs.readFile(file, 'utf8');
-  try {
-    const result = await execFileAsync('zstd', ['-q', '-d', '--stdout', '--', file], { maxBuffer: 64 * 1024 * 1024 });
-    return result.stdout;
-  } catch (error) {
-    throw new Error(`无法解压 ${path.basename(file)}：请安装 zstd`);
-  }
+  return decompressZstd(file);
 }
 
 export async function collectEvents(dataDir: string = defaultDataDir()): Promise<UsageEvent[]> {
