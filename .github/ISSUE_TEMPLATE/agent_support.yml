@@ -1,0 +1,19 @@
+name: Request New Agent Support
+description: Request log parsing support for another AI coding assistant
+title: "[Agent]: "
+labels: ["enhancement"]
+body:
+  - type: input
+    id: agent_name
+    attributes:
+      label: Agent Name & Link
+      placeholder: "e.g. Cursor / Windsurf / Aider"
+    validations:
+      required: true
+  - type: textarea
+    id: log_format
+    attributes:
+      label: Local Log Location & Sample Schema
+      description: Share where session usage logs are stored on disk and a redacted JSON/JSONL/SQLite sample.
+    validations:
+      required: true

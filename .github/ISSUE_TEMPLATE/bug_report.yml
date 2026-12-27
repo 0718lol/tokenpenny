@@ -1,0 +1,38 @@
+name: Bug / Pricing / Parser Report
+description: Report a parsing bug, inaccurate token/cost calculation, or CLI crash
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: input
+    id: version
+    attributes:
+      label: tokenpenny & Node.js version
+      placeholder: "e.g. tokenpenny 0.8.0, Node v22.18.0"
+    validations:
+      required: true
+  - type: dropdown
+    id: agent
+    attributes:
+      label: Affected Coding Agent
+      options:
+        - Claude Code
+        - Codex (OpenAI)
+        - Gemini CLI
+        - OpenCode
+        - DeepSeek Harness (DSH)
+        - Multiple / General CLI
+    validations:
+      required: true
+  - type: textarea
+    id: doctor
+    attributes:
+      label: Output of `npx tokenpenny doctor`
+      description: Please strip any sensitive project names or local paths.
+      render: text
+  - type: textarea
+    id: details
+    attributes:
+      label: Expected vs Actual Behavior
+      description: If a model price is missing or outdated, include the exact model ID shown by tokenpenny.
+    validations:
+      required: true
