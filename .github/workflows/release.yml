@@ -21,8 +21,8 @@ jobs:
       - run: npm run build
       - run: npm test
       - name: Publish to npm if version not yet published
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        # Uses npm OIDC trusted publishing; no long-lived npm token.
+        # Package must have a Trusted Publisher configured on npmjs.com.
         run: |
           VERSION=$(node -p "require('./package.json').version")
           if npm view "tokenpenny@${VERSION}" version >/dev/null 2>&1; then
