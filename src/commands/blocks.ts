@@ -1,4 +1,5 @@
-import { aggregate, parseSince } from '../core/aggregate.js';
+import { isOnOrAfter, parseSince } from '../core/aggregate.js';
+import { clock, dateTime, getTimeZone, zoneLabel } from '../core/time.js';
 import { buildBlocks, type UsageBlock } from '../core/blocks.js';
 import { fmtInt, fmtTokens, fmtUSD, table } from '../core/format.js';
 import { incompleteWarning, loadForCommand, SourceLoadError } from '../sources/index.js';
@@ -36,7 +37,8 @@ export async function blocks(options: BlocksOptions): Promise<void> {
     if (failures.length > 0) process.exitCode = 2;
     return;
   }
-  const events = since ? all.filter((e) => e.timestamp >= since) : all;
+  const sinceMs = since ? Date.parse(since) : NaN;
+  const events = since ? all.filter((e) => isOnOrAfter(e.timestamp, since, sinceMs)) : all;
   const built = buildBlocks(events);
   if (built.length === 0) {
     if (warning) console.error(warning);
@@ -58,6 +60,7 @@ export async function blocks(options: BlocksOptions): Promise<void> {
       JSON.stringify(
         {
           since,
+          timeZone: getTimeZone(),
           windowHours: 5,
           activeLastBlock: active,
           blocks: built.map((b, i) => ({ ...b, active: i === built.length - 1 && active })),
@@ -72,8 +75,8 @@ export async function blocks(options: BlocksOptions): Promise<void> {
   }
 
   const rows = shown.map((b) => [
-    b.start.slice(0, 16).replace('T', ' '),
-    b.end.slice(11, 16),
+    dateTime(b.start),
+    clock(b.end),
     fmtInt(b.requests),
     fmtTokens(b.inputTokens),
     fmtTokens(b.outputTokens),
@@ -84,7 +87,7 @@ export async function blocks(options: BlocksOptions): Promise<void> {
   ]);
   console.log(
     table(
-      ['Block start', 'Ends', 'Reqs', 'Input', 'Output', 'Cache R', 'Cache W', 'Cost', 'Models'],
+      [`Block start (${zoneLabel()})`, 'Ends', 'Reqs', 'Input', 'Output', 'Cache R', 'Cache W', 'Cost', 'Models'],
       rows,
       [2, 3, 4, 5, 6, 7],
     ),
@@ -96,7 +99,7 @@ export async function blocks(options: BlocksOptions): Promise<void> {
   );
   if (active) {
     const last = built[built.length - 1];
-    console.log(`* last block is ACTIVE until ${last.end.slice(11, 16)} UTC`);
+    console.log(`* last block is ACTIVE until ${clock(last.end)} (${zoneLabel()})`);
   }
   if (totals.unknownModelRequests > 0) {
     console.log(

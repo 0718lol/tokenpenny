@@ -1,5 +1,6 @@
 import type { Aggregates, GroupBy, GroupRow, Totals, UsageEvent } from '../types.js';
 import { eventCost } from './pricing.js';
+import { dayKey, monthKey, startOfLocalDay, weekKey } from './time.js';
 
 const EMPTY_TOTALS = (): Totals => ({
   requests: 0,
@@ -13,16 +14,13 @@ const EMPTY_TOTALS = (): Totals => ({
 
 export function groupKey(e: UsageEvent, groupBy: GroupBy): string {
   switch (groupBy) {
+    // Calendar buckets use the reporting time zone (local by default, --tz to change).
     case 'day':
-      return e.timestamp.slice(0, 10) || 'unknown';
-    case 'week': {
-      const d = new Date(e.timestamp);
-      if (isNaN(d.getTime())) return 'unknown';
-      const day = (d.getUTCDay() + 6) % 7; // Monday = 0
-      return new Date(d.getTime() - day * 86_400_000).toISOString().slice(0, 10);
-    }
+      return dayKey(e.timestamp) ?? 'unknown';
+    case 'week':
+      return weekKey(e.timestamp) ?? 'unknown';
     case 'month':
-      return e.timestamp.slice(0, 7) || 'unknown';
+      return monthKey(e.timestamp) ?? 'unknown';
     case 'model':
       return e.model ?? 'unknown';
     case 'source':
@@ -59,7 +57,8 @@ export function filterProject(events: UsageEvent[], project: string): UsageEvent
 }
 
 /**
- * Parse a --since value: "7d" / "30d" / "90d" or "YYYY-MM-DD".
+ * Parse a --since value: "7d" / "30d" / "90d" or "YYYY-MM-DD" (local midnight
+ * in the reporting time zone).
  * Returns an ISO timestamp boundary, or null for "all time".
  */
 export function parseSince(value: string | undefined): string | null {
@@ -73,13 +72,13 @@ export function parseSince(value: string | undefined): string | null {
   if (date) {
     const parsed = new Date(`${value}T00:00:00Z`);
     if (!isNaN(parsed.getTime()) && parsed.toISOString().startsWith(`${value}T`)) {
-      return parsed.toISOString();
+      return startOfLocalDay(value);
     }
   }
   throw new Error(`Invalid --since value: "${value}" (use e.g. 7d, 30d, or 2026-08-01)`);
 }
 
-function isOnOrAfter(timestamp: string, since: string, sinceMs: number): boolean {
+export function isOnOrAfter(timestamp: string, since: string, sinceMs: number): boolean {
   const tsMs = Date.parse(timestamp);
   if (!isNaN(tsMs) && !isNaN(sinceMs)) {
     return tsMs >= sinceMs;

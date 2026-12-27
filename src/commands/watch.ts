@@ -3,6 +3,7 @@ import { buildBlocks } from '../core/blocks.js';
 import { fmtInt, fmtTokens, fmtUSD } from '../core/format.js';
 import { detectSources, loadEventsPartial } from '../sources/index.js';
 import type { UsageEvent } from '../types.js';
+import { clock, dayKey, weekKey, zoneLabel } from '../core/time.js';
 
 const CLEAR = '\x1b[2J\x1b[H';
 const FILLED = '■';
@@ -10,13 +11,6 @@ const EMPTY = '□';
 
 export interface WatchOptions {
   interval?: string;
-}
-
-function weekKey(iso: string): string {
-  const d = new Date(iso);
-  if (isNaN(d.getTime())) return 'unknown';
-  const day = (d.getUTCDay() + 6) % 7;
-  return new Date(d.getTime() - day * 86_400_000).toISOString().slice(0, 10);
 }
 
 function bar(elapsedMs: number, totalMs: number, width = 20): string {
@@ -34,8 +28,8 @@ function fmtDuration(ms: number): string {
 async function renderOnce(detectedAgents: string, intervalSec: number): Promise<void> {
   const { events, failures } = await loadEventsPartial();
   const now = new Date();
-  const todayKey = now.toISOString().slice(0, 10);
-  const todays: UsageEvent[] = events.filter((e) => e.timestamp.slice(0, 10) === todayKey);
+  const todayKey = dayKey(now.toISOString());
+  const todays: UsageEvent[] = events.filter((e) => dayKey(e.timestamp) === todayKey);
   const todayAgg = aggregate(todays, 'model', null);
   const allAgg = aggregate(events, 'project', null);
   const thisWeekKey = weekKey(now.toISOString());
@@ -55,7 +49,7 @@ async function renderOnce(detectedAgents: string, intervalSec: number): Promise<
     const total = Date.parse(last.end) - Date.parse(last.start);
     const rate = last.costUSD / Math.max(elapsed / 3_600_000, 0.05);
     lines.push(
-      `Active block  started ${last.start.slice(11, 16)} UTC, ends ${last.end.slice(11, 16)} UTC`,
+      `Active block  started ${clock(last.start)}, ends ${clock(last.end)} (${zoneLabel()})`,
     );
     lines.push(
       `${bar(elapsed, total)}  ${fmtDuration(elapsed)} / 5h   ${fmtUSD(last.costUSD)} so far   ~${fmtUSD(rate)}/h   projected ${fmtUSD(rate * 5)}`,

@@ -2,6 +2,7 @@ import { aggregate } from '../core/aggregate.js';
 import { buildBlocks } from '../core/blocks.js';
 import { fmtUSD } from '../core/format.js';
 import { loadEventsPartial } from '../sources/index.js';
+import { dayKey } from '../core/time.js';
 
 /**
  * One-line summary for Claude Code's status line. Wire it up in
@@ -20,9 +21,9 @@ export async function statusline(): Promise<void> {
   }
 
   const now = new Date();
-  const todayKey = now.toISOString().slice(0, 10);
+  const todayKey = dayKey(now.toISOString());
   const today = aggregate(
-    events.filter((e) => e.timestamp.slice(0, 10) === todayKey),
+    events.filter((e) => dayKey(e.timestamp) === todayKey),
     'model',
     null,
   );

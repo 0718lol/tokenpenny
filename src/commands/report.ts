@@ -2,6 +2,7 @@ import type { GroupBy, UsageEvent } from '../types.js';
 import { aggregate, filterProject, parseSince } from '../core/aggregate.js';
 import { enrichWithPRs } from '../core/prs.js';
 import { renderReport } from '../core/format.js';
+import { getTimeZone } from '../core/time.js';
 import { incompleteWarning, loadForCommand, SourceLoadError } from '../sources/index.js';
 
 const GROUP_BY: GroupBy[] = [
@@ -76,7 +77,7 @@ export async function report(options: ReportOptions): Promise<void> {
   }
 
   if (options.json) {
-    console.log(JSON.stringify({ ...agg, complete: failures.length === 0, failures }, null, 2));
+    console.log(JSON.stringify({ ...agg, timeZone: getTimeZone(), complete: failures.length === 0, failures }, null, 2));
   } else {
     console.log(renderReport(agg));
   }

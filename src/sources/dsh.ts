@@ -5,6 +5,7 @@ import zlib from 'node:zlib';
 import os from 'node:os';
 import path from 'node:path';
 import type { UsageEvent } from '../types.js';
+import { listFiles, pathExists, readLines } from './files.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -13,7 +14,7 @@ export function defaultDataDir(): string {
   return process.env.DSH_HOME || path.join(os.homedir(), '.dsh');
 }
 export async function isDetected(dataDir: string = defaultDataDir()): Promise<boolean> {
-  try { await fs.access(dataDir); return true; } catch { return false; }
+  return pathExists(dataDir);
 }
 
 function count(value: unknown): number | null {
@@ -48,16 +49,19 @@ export function parseLine(line: string, fileName = 'dsh-session'): UsageEvent | 
     inputTokens: input, outputTokens: output, cacheReadTokens: cached, cacheWriteTokens: cacheWrite };
 }
 
-async function files(dir: string): Promise<string[]> {
-  const output: string[] = [];
-  let entries;
-  try { entries = await fs.readdir(dir, { withFileTypes: true }); } catch { return output; }
-  for (const entry of entries) {
-    const full = path.join(dir, entry.name);
-    if (entry.isDirectory()) output.push(...await files(full));
-    else if (/\.jsonl(?:\.zst|\.zstd)?$/.test(entry.name)) output.push(full);
-  }
-  return output;
+const SESSION_FILE = /\.jsonl(?:\.zst|\.zstd)?$/;
+/** Copies and scratch space that would double-count live sessions. */
+const SKIP_DIR = /^(?:backups?(?:[-_.].*)?|cache|tmp|temp|attachments|trash)$/i;
+
+/**
+ * Live sessions live under <DSH_HOME>/sessions. Scanning only that tree keeps
+ * backups (e.g. ~/.dsh/backups-20261112) from being counted twice; older
+ * layouts without a sessions/ dir fall back to the root minus known copies.
+ */
+export async function sessionFiles(dataDir: string = defaultDataDir()): Promise<string[]> {
+  const sessionsDir = path.join(dataDir, 'sessions');
+  const root = (await pathExists(sessionsDir)) ? sessionsDir : dataDir;
+  return listFiles(root, (name) => SESSION_FILE.test(name), { enterDir: (name) => !SKIP_DIR.test(name) });
 }
 
 const MAX_DECOMPRESSED_BYTES = 256 * 1024 * 1024;
@@ -99,17 +103,22 @@ export async function decompressZstd(file: string, decompress: ZstdDecompress | 
   }
 }
 
-async function content(file: string): Promise<string> {
-  if (!file.endsWith('.zst') && !file.endsWith('.zstd')) return fs.readFile(file, 'utf8');
-  return decompressZstd(file);
+/** Plain JSONL is streamed; zstd frames are decompressed in memory (capped). */
+async function* lines(file: string): AsyncGenerator<string> {
+  if (!file.endsWith('.zst') && !file.endsWith('.zstd')) {
+    yield* readLines(file);
+    return;
+  }
+  for (const line of (await decompressZstd(file)).split('\n')) {
+    if (line.trim()) yield line;
+  }
 }
 
 export async function collectEvents(dataDir: string = defaultDataDir()): Promise<UsageEvent[]> {
   const events: UsageEvent[] = [];
-  for (const file of await files(dataDir)) {
-    const text = await content(file);
-    const session = path.basename(file).replace(/\.jsonl(?:\.zst|\.zstd)?$/, '');
-    for (const line of text.split('\n')) {
+  for (const file of await sessionFiles(dataDir)) {
+    const session = path.basename(file).replace(SESSION_FILE, '');
+    for await (const line of lines(file)) {
       const event = parseLine(line, session);
       if (event) events.push(event);
     }

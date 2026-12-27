@@ -1,19 +1,10 @@
-import { promises as fs } from 'node:fs';
 import type { SourceInfo, UsageEvent } from '../types.js';
+import { pathExists } from './files.js';
 import * as claudeCode from './claude-code.js';
 import * as codex from './codex.js';
 import * as dsh from './dsh.js';
 import * as opencode from './opencode.js';
 import * as geminiCli from './gemini-cli.js';
-
-async function pathExists(p: string): Promise<boolean> {
-  try {
-    await fs.access(p);
-    return true;
-  } catch {
-    return false;
-  }
-}
 
 /**
  * Every agent tokenpenny can read is registered here. Adding a new agent =

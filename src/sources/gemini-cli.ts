@@ -2,6 +2,7 @@ import { promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type { UsageEvent } from '../types.js';
+import { listFiles, pathExists } from './files.js';
 
 /** Gemini CLI stores recorded conversations as JSONL under ~/.gemini/tmp. */
 export function defaultDataDir(): string {
@@ -10,7 +11,7 @@ export function defaultDataDir(): string {
 }
 
 export async function isDetected(dataDir: string = defaultDataDir()): Promise<boolean> {
-  try { await fs.access(dataDir); return true; } catch { return false; }
+  return pathExists(dataDir);
 }
 
 interface Tokens { input?: unknown; output?: unknown; cached?: unknown; tool?: unknown; total?: unknown; }
@@ -47,21 +48,10 @@ function parseConversation(value: unknown, source = 'gemini-cli'): UsageEvent[] 
   return events;
 }
 
-async function files(dir: string): Promise<string[]> {
-  const output: string[] = [];
-  let entries;
-  try { entries = await fs.readdir(dir, { withFileTypes: true }); } catch { return output; }
-  for (const entry of entries) {
-    const full = path.join(dir, entry.name);
-    if (entry.isDirectory()) output.push(...await files(full));
-    else if (/^session-.*\.jsonl?$/.test(entry.name)) output.push(full);
-  }
-  return output;
-}
-
 export async function collectEvents(dataDir: string = defaultDataDir()): Promise<UsageEvent[]> {
   const events: UsageEvent[] = [];
-  for (const file of await files(dataDir)) {
+  // Each Gemini session file is a single JSON document, so it is read whole.
+  for (const file of await listFiles(dataDir, (name) => /^session-.*\.jsonl?$/.test(name))) {
     let content: string;
     try { content = await fs.readFile(file, 'utf8'); } catch { continue; }
     const lines = content.split('\n').filter((line) => line.trim());

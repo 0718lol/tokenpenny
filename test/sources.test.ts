@@ -6,7 +6,8 @@ import path from 'node:path';
 import zlib from 'node:zlib';
 import { dedupeEvents, detectSources, incompleteWarning, loadEvents, loadEventsPartial, SOURCES, SourceLoadError, type AgentSource } from '../src/sources/index.js';
 import { inspectSources } from '../src/commands/doctor.js';
-import { collectEvents as collectDshEvents, decompressZstd, parseLine as parseDshLine } from '../src/sources/dsh.js';
+import { collectEvents as collectDshEvents, decompressZstd, parseLine as parseDshLine, sessionFiles as dshSessionFiles } from '../src/sources/dsh.js';
+import { readLines } from '../src/sources/files.js';
 import { collectEvents as collectGeminiEvents } from '../src/sources/gemini-cli.js';
 
 /**
@@ -234,6 +235,42 @@ test('reads zstd DSH sessions with built-in zlib, no zstd CLI needed', { skip: !
     assert.equal(events[0].sessionId, 'session.v4');
   } finally {
     process.env.PATH = prevPath;
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('DSH scans live sessions only, never backups or cache copies', async () => {
+  const root = mkdtempSync(path.join(os.tmpdir(), 'tokenpenny-dsh-'));
+  try {
+    const line = (id: string) => JSON.stringify({
+      type: 'assistant/message', time: 1_756_000_000_000,
+      data: { message: { id, source: { model: 'deepseek-chat' } }, usage: { inputTokens: 7, outputTokens: 3 } },
+    }) + '\n';
+    for (const dir of ['sessions/2026', 'backups-20261112/sessions', 'cache']) mkdirSync(path.join(root, dir), { recursive: true });
+    writeFileSync(path.join(root, 'sessions', '2026', 'a.jsonl'), line('live'));
+    writeFileSync(path.join(root, 'backups-20261112', 'sessions', 'a.jsonl'), line('copy-1'));
+    writeFileSync(path.join(root, 'cache', 'a.jsonl'), line('copy-2'));
+    assert.deepEqual((await dshSessionFiles(root)).map((f) => path.relative(root, f)), [path.join('sessions', '2026', 'a.jsonl')]);
+    assert.deepEqual((await collectDshEvents(root)).map((e) => e.messageId), ['live']);
+
+    // Legacy layout without sessions/: scan the root but still skip known copies.
+    rmSync(path.join(root, 'sessions'), { recursive: true });
+    writeFileSync(path.join(root, 'legacy.jsonl'), line('legacy'));
+    assert.deepEqual((await collectDshEvents(root)).map((e) => e.messageId), ['legacy']);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test('readLines streams CRLF files, skips blanks, and keeps a final unterminated line', async () => {
+  const root = mkdtempSync(path.join(os.tmpdir(), 'tokenpenny-lines-'));
+  try {
+    const file = path.join(root, 'x.jsonl');
+    writeFileSync(file, '{"a":1}\r\n\r\n  \n{"a":2}\n{"a":3}');
+    const out: string[] = [];
+    for await (const l of readLines(file)) out.push(l);
+    assert.deepEqual(out, ['{"a":1}', '{"a":2}', '{"a":3}']);
+  } finally {
     rmSync(root, { recursive: true, force: true });
   }
 });

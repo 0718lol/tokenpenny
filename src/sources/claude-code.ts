@@ -1,7 +1,7 @@
-import { promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type { UsageEvent } from '../types.js';
+import { listFiles, readLines } from './files.js';
 
 /**
  * Parser for Claude Code session transcripts under ~/.claude/projects/.
@@ -62,37 +62,20 @@ export function parseLine(line: string, source = 'claude-code'): UsageEvent | nu
   return sum > 0 && e.timestamp ? e : null;
 }
 
-async function jsonlFiles(dir: string): Promise<string[]> {
-  const out: string[] = [];
-  let entries;
-  try {
-    entries = await fs.readdir(dir, { withFileTypes: true });
-  } catch {
-    return out;
-  }
-  for (const entry of entries) {
-    const full = path.join(dir, entry.name);
-    if (entry.isDirectory()) out.push(...(await jsonlFiles(full)));
-    else if (entry.name.endsWith('.jsonl')) out.push(full);
-  }
-  return out;
-}
-
 export async function collectEvents(dataDir: string = defaultDataDir()): Promise<UsageEvent[]> {
-  const files = await jsonlFiles(dataDir);
+  const files = await listFiles(dataDir, (name) => name.endsWith('.jsonl'));
   const events: UsageEvent[] = [];
   for (const file of files) {
-    let content: string;
+    const fileEvents: UsageEvent[] = [];
     try {
-      content = await fs.readFile(file, 'utf8');
+      for await (const line of readLines(file)) {
+        const e = parseLine(line);
+        if (e) fileEvents.push(e);
+      }
     } catch {
-      continue;
+      continue; // file vanished or became unreadable mid-scan: skip it whole
     }
-    for (const line of content.split('\n')) {
-      if (!line.trim()) continue;
-      const e = parseLine(line);
-      if (e) events.push(e);
-    }
+    events.push(...fileEvents);
   }
   return events;
 }

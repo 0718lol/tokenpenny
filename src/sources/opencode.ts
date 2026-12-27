@@ -2,6 +2,7 @@ import { promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type { UsageEvent } from '../types.js';
+import { pathExists } from './files.js';
 
 /** OpenCode's current store is SQLite under the XDG data directory. */
 export function defaultDataDir(): string {
@@ -9,7 +10,7 @@ export function defaultDataDir(): string {
 }
 
 export async function isDetected(dataDir: string = defaultDataDir()): Promise<boolean> {
-  try { await fs.access(dataDir); return true; } catch { return false; }
+  return pathExists(dataDir);
 }
 
 function nonNegative(value: unknown): number | null {

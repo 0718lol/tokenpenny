@@ -7,7 +7,8 @@ import { watch } from './commands/watch.js';
 import { statusline } from './commands/statusline.js';
 import { doctor } from './commands/doctor.js';
 import { detectSources } from './sources/index.js';
-import { fmtInt, table } from './core/format.js';
+import { table } from './core/format.js';
+import { setTimeZone } from './core/time.js';
 
 const pkg = JSON.parse(
   readFileSync(new URL('../package.json', import.meta.url), 'utf8'),
@@ -18,7 +19,16 @@ const program = new Command();
 program
   .name('tokenpenny')
   .description('See where your AI coding agents\' tokens and dollars actually go.')
-  .version(pkg.version);
+  .version(pkg.version)
+  .option('--tz <zone>', 'time zone for days/weeks/months and "today" (IANA name, e.g. Asia/Shanghai or UTC; default: system zone)')
+  .hook('preAction', () => {
+    const tz = program.opts<{ tz?: string }>().tz ?? process.env.TOKENPENNY_TZ;
+    try {
+      setTimeZone(tz);
+    } catch (error) {
+      program.error((error as Error).message);
+    }
+  });
 
 program
   .command('report', { isDefault: true })

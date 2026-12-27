@@ -50,6 +50,10 @@ If one agent's logs can't be read, tokenpenny still reports the others and print
 warning naming the skipped source (`--json` output carries `complete` / `failures`).
 Pass `--strict` to `report` / `blocks` to exit 2 instead of showing partial data.
 
+Days, weeks (starting Monday), months, "today" and `--since YYYY-MM-DD` follow your
+system time zone. Override with `--tz <IANA zone>` (or `TOKENPENNY_TZ`), e.g.
+`npx tokenpenny --by day --tz UTC`.
+
 **Claude Code status line** — add to `~/.claude/settings.json`:
 
 ```json
