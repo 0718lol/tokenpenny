@@ -1,7 +1,7 @@
 import { isOnOrAfter, parseSince } from '../core/aggregate.js';
 import { clock, dateTime, getTimeZone, zoneLabel } from '../core/time.js';
 import { buildBlocks, type UsageBlock } from '../core/blocks.js';
-import { fmtInt, fmtTokens, fmtUSD, table } from '../core/format.js';
+import { fmtInt, fmtTokens, fmtUSD, table, toCSV } from '../core/format.js';
 import { incompleteWarning, loadForCommand, SourceLoadError } from '../sources/index.js';
 import type { Totals, UsageEvent } from '../types.js';
 
@@ -9,11 +9,15 @@ export interface BlocksOptions {
   since?: string;
   top?: string;
   json?: boolean;
+  csv?: boolean;
   strict?: boolean;
 }
 
 export async function blocks(options: BlocksOptions): Promise<void> {
   const since = parseSince(options.since ?? '30d');
+  if (options.json && options.csv) {
+    throw new Error('Choose one of --json or --csv');
+  }
   let all: UsageEvent[];
   let failures: string[];
   try {
@@ -71,6 +75,19 @@ export async function blocks(options: BlocksOptions): Promise<void> {
         2,
       ),
     );
+    return;
+  }
+
+  if (options.csv) {
+    process.stdout.write(toCSV(
+      ['start', 'end', 'first_event', 'active', 'requests', 'input_tokens', 'output_tokens', 'cache_read_tokens', 'cache_write_tokens', 'cost_usd', 'unpriced_requests', 'models'],
+      shown.map((b) => [
+        b.start, b.end, b.firstEventAt, String(b === built[built.length - 1] && active),
+        b.requests, b.inputTokens, b.outputTokens, b.cacheReadTokens, b.cacheWriteTokens,
+        Number(b.costUSD.toFixed(6)), b.unknownModelRequests, b.models.join(' '),
+      ]),
+    ));
+    if (warning) console.error(warning);
     return;
   }
 

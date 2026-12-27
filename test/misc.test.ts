@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { filterProject, groupKey, projectBasename } from '../src/core/aggregate.js';
 import { cachedParse } from '../src/sources/files.js';
 import type { UsageEvent } from '../src/types.js';
+import { childEnv } from './helpers.js';
 
 function ev(projectPath: string): UsageEvent {
   return { source: 'fixture', sessionId: 's', messageId: null, projectPath, gitBranch: null, model: null, timestamp: '2026-08-01T00:00:00Z', inputTokens: 1, outputTokens: 1, cacheReadTokens: 0, cacheWriteTokens: 0 };
@@ -66,8 +67,7 @@ test('CLI reads OpenCode without printing the node:sqlite ExperimentalWarning', 
       const db = new DatabaseSync(${JSON.stringify(path.join(dataDir, 'opencode.db'))});
       db.exec('CREATE TABLE session (id TEXT, directory TEXT); CREATE TABLE message (id TEXT, session_id TEXT, time_created INTEGER, data TEXT);');
       db.close();`]);
-    const env: NodeJS.ProcessEnv = { ...process.env, HOME: home, NODE_OPTIONS: '' };
-    delete env.XDG_DATA_HOME;
+    const env = childEnv(home, { NODE_OPTIONS: '' });
     const res = spawnSync(process.execPath, ['--import', 'tsx', 'src/index.ts', 'doctor', '--json'], { cwd: repo, env, encoding: 'utf8' });
     assert.equal(res.status, 0, res.stderr);
     const opencode = JSON.parse(res.stdout).sources.find((s: { id: string }) => s.id === 'opencode');

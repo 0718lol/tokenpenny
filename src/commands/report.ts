@@ -1,7 +1,8 @@
 import type { GroupBy, UsageEvent } from '../types.js';
 import { aggregate, filterProject, parseSince } from '../core/aggregate.js';
 import { enrichWithPRs } from '../core/prs.js';
-import { renderReport } from '../core/format.js';
+import { renderReport, renderReportCSV } from '../core/format.js';
+import { budgetStatus, formatBudgetLines } from '../core/budget.js';
 import { getTimeZone } from '../core/time.js';
 import { incompleteWarning, loadForCommand, SourceLoadError } from '../sources/index.js';
 
@@ -22,6 +23,7 @@ export interface ReportOptions {
   by?: string;
   top?: string;
   json?: boolean;
+  csv?: boolean;
   project?: string;
   strict?: boolean;
 }
@@ -31,6 +33,9 @@ export async function report(options: ReportOptions): Promise<void> {
   const by = (options.by ?? 'project') as GroupBy;
   if (!GROUP_BY.includes(by)) {
     throw new Error(`Invalid --by value: "${by}" (choose from ${GROUP_BY.join(', ')})`);
+  }
+  if (options.json && options.csv) {
+    throw new Error('Choose one of --json or --csv');
   }
 
   let all: UsageEvent[];
@@ -76,10 +81,17 @@ export async function report(options: ReportOptions): Promise<void> {
     agg.groups = agg.groups.slice(0, n);
   }
 
+  // Budgets track overall spend in the current day/week/month, so they use
+  // every event regardless of --since / --project.
+  const budgets = budgetStatus(all);
   if (options.json) {
-    console.log(JSON.stringify({ ...agg, timeZone: getTimeZone(), complete: failures.length === 0, failures }, null, 2));
+    console.log(JSON.stringify({ ...agg, timeZone: getTimeZone(), budgets, complete: failures.length === 0, failures }, null, 2));
+  } else if (options.csv) {
+    process.stdout.write(renderReportCSV(agg));
   } else {
     console.log(renderReport(agg));
+    const lines = formatBudgetLines(budgets);
+    if (lines.length > 0) console.log(['', 'Budget:', ...lines.map((l) => `  ${l}`)].join('\n'));
   }
   // Printed last so it sits right under the totals instead of scrolling away.
   if (warning) console.error(`\n${warning}`);

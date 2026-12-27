@@ -3,13 +3,18 @@ import { eventCost } from './pricing.js';
 
 /**
  * 5-hour billing windows, the cadence Claude subscription quota runs on:
- * each block starts at the first event that does not fit into the previous
- * block's window. Block "end" is the nominal window end (start + 5h) — the
- * last block may still be open, which callers surface as "active".
+ * a block opens with the first event that does not fit into the previous
+ * block's window, and — like Claude's own session limit and ccusage — the
+ * window is anchored to the top of that event's hour (10:47 -> 10:00-15:00).
+ * Block "end" is the nominal window end (start + 5h); the last block may
+ * still be open, which callers surface as "active".
  */
 export interface UsageBlock {
+  /** Window start, floored to the hour (UTC instant). */
   start: string;
   end: string;
+  /** Timestamp of the first event that opened the block. */
+  firstEventAt: string;
   requests: number;
   inputTokens: number;
   outputTokens: number;
@@ -30,10 +35,13 @@ export function buildBlocks(events: UsageEvent[], windowHours = 5): UsageBlock[]
   let cur: UsageBlock | null = null;
 
   for (const e of sorted) {
-    if (!cur || Date.parse(e.timestamp) >= Date.parse(cur.start) + windowMs) {
+    const ts = Date.parse(e.timestamp);
+    if (!cur || ts >= Date.parse(cur.start) + windowMs) {
+      const start = Math.floor(ts / 3_600_000) * 3_600_000;
       cur = {
-        start: e.timestamp,
-        end: new Date(Date.parse(e.timestamp) + windowMs).toISOString(),
+        start: new Date(start).toISOString(),
+        end: new Date(start + windowMs).toISOString(),
+        firstEventAt: e.timestamp,
         requests: 0,
         inputTokens: 0,
         outputTokens: 0,

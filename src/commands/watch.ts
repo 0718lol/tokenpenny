@@ -4,6 +4,7 @@ import { fmtInt, fmtTokens, fmtUSD } from '../core/format.js';
 import { detectSources, loadEventsPartial } from '../sources/index.js';
 import type { UsageEvent } from '../types.js';
 import { clock, dayKey, weekKey, zoneLabel } from '../core/time.js';
+import { budgetStatus, formatBudgetLines } from '../core/budget.js';
 
 const CLEAR = '\x1b[2J\x1b[H';
 const FILLED = '■';
@@ -75,6 +76,12 @@ async function renderOnce(detectedAgents: string, intervalSec: number): Promise<
     for (const g of todayAgg.groups.slice(0, 3)) {
       lines.push(`  ${g.key.padEnd(24)} ${fmtInt(g.requests)} reqs  ${fmtUSD(g.costUSD)}`);
     }
+  }
+  const budgetLines = formatBudgetLines(budgetStatus(events, now));
+  if (budgetLines.length > 0) {
+    lines.push('');
+    lines.push('Budget:');
+    for (const l of budgetLines) lines.push(`  ${l}`);
   }
   if (allAgg.unknownModels.length > 0) {
     lines.push('');

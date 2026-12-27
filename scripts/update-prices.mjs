@@ -4,7 +4,8 @@
  *
  * - Tries raw.githubusercontent.com first, falls back to the GitHub Contents
  *   API (works in sandboxed networks where raw is blocked).
- * - Trims the 2MB source to the four cost fields tokenpenny uses, converted
+ * - Trims the 2MB source to the cost fields tokenpenny uses (base, 1-hour cache write,
+ *   >200k long-context tier), converted
  *   from USD-per-token to USD-per-1M-tokens.
  * - The snapshot is committed, so the CLI stays 100% offline; CI re-runs this
  *   monthly and opens a PR when prices moved (see .github/workflows/).
@@ -70,6 +71,19 @@ function convert(raw) {
     if (output != null) entry.output = round(output);
     if (cacheRead != null) entry.cacheRead = round(cacheRead);
     if (cacheWrite != null) entry.cacheWrite = round(cacheWrite);
+    if (v.cache_creation_input_token_cost_above_1hr != null) {
+      entry.cacheWrite1h = round(v.cache_creation_input_token_cost_above_1hr * 1e6);
+    }
+    const tier = {};
+    for (const [field, src] of [
+      ['input', 'input_cost_per_token_above_200k_tokens'],
+      ['output', 'output_cost_per_token_above_200k_tokens'],
+      ['cacheRead', 'cache_read_input_token_cost_above_200k_tokens'],
+      ['cacheWrite', 'cache_creation_input_token_cost_above_200k_tokens'],
+    ]) {
+      if (v[src] != null) tier[field] = round(v[src] * 1e6);
+    }
+    if (Object.keys(tier).length > 0) entry.above200k = tier;
     models[key] = entry;
     count++;
   }

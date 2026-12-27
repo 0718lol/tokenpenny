@@ -42,6 +42,26 @@ const HEADERS: Record<GroupBy, string[]> = {
   pr: ['PR', 'Reqs', 'Input', 'Output', 'Cache R', 'Cache W', 'Cost'],
 };
 
+/** RFC 4180 CSV: quote fields containing comma, quote, CR or LF; CRLF row ends. */
+export function toCSV(headers: string[], rows: Array<Array<string | number>>): string {
+  const cell = (v: string | number) => {
+    const s = typeof v === 'number' ? String(v) : v;
+    // Guard spreadsheet formula injection from untrusted names (e.g. branch "=cmd").
+    const safe = /^[=+\-@\t\r]/.test(s) && typeof v !== 'number' ? `'${s}` : s;
+    return /[",\r\n]/.test(safe) ? `"${safe.replace(/"/g, '""')}"` : safe;
+  };
+  return [headers, ...rows].map((r) => r.map(cell).join(',')).join('\r\n') + '\r\n';
+}
+
+/** Raw-number CSV of a report: one row per group plus a TOTAL row. */
+export function renderReportCSV(agg: Aggregates): string {
+  const headers = [agg.groupBy, 'requests', 'input_tokens', 'output_tokens', 'cache_read_tokens', 'cache_write_tokens', 'cost_usd', 'unpriced_requests'];
+  const row = (key: string, t: Aggregates['totals']) => [
+    key, t.requests, t.inputTokens, t.outputTokens, t.cacheReadTokens, t.cacheWriteTokens, Number(t.costUSD.toFixed(6)), t.unknownModelRequests,
+  ];
+  return toCSV(headers, [...agg.groups.map((g) => row(g.key, g)), row('TOTAL', agg.totals)]);
+}
+
 export function renderReport(agg: Aggregates): string {
   const headers = HEADERS[agg.groupBy];
   const rows = agg.groups.map((g) => [

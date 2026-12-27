@@ -32,14 +32,26 @@ test('buildBlocks splits events into 5-hour windows', () => {
     ev('2026-08-20T18:00:00Z'), // same as 16:00 block
   ]);
   assert.equal(blocks.length, 2);
-  assert.equal(blocks[0].start, '2026-08-20T10:00:00Z');
+  assert.equal(blocks[0].start, '2026-08-20T10:00:00.000Z');
   assert.equal(blocks[0].end, '2026-08-20T15:00:00.000Z');
   assert.equal(blocks[0].requests, 2);
-  assert.equal(blocks[1].start, '2026-08-20T16:00:00Z');
+  assert.equal(blocks[1].start, '2026-08-20T16:00:00.000Z');
   assert.equal(blocks[1].requests, 2);
   // 2k in + 2k out per block: (2000*3 + 2000*15)/1M = 0.036
   assert.ok(Math.abs(blocks[0].costUSD - 0.036) < 1e-9);
   assert.deepEqual(blocks[0].models, ['claude-sonnet-4']);
+});
+
+test('blocks are anchored to the top of the hour of their first event', () => {
+  const blocks = buildBlocks([
+    ev('2026-08-20T10:47:12Z'), // opens 10:00-15:00, not 10:47-15:47
+    ev('2026-08-20T14:59:00Z'), // still inside
+    ev('2026-08-20T15:20:00Z'), // past 15:00 -> new block 15:00-20:00
+  ]);
+  assert.deepEqual(blocks.map((b) => [b.start, b.end, b.requests, b.firstEventAt]), [
+    ['2026-08-20T10:00:00.000Z', '2026-08-20T15:00:00.000Z', 2, '2026-08-20T10:47:12Z'],
+    ['2026-08-20T15:00:00.000Z', '2026-08-20T20:00:00.000Z', 1, '2026-08-20T15:20:00Z'],
+  ]);
 });
 
 test('buildBlocks flags unpriced models per block', () => {

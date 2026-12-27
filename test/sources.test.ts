@@ -8,6 +8,7 @@ import { dedupeEvents, detectSources, incompleteWarning, loadEvents, loadEventsP
 import { inspectSources } from '../src/commands/doctor.js';
 import { collectEvents as collectDshEvents, decompressZstd, parseLine as parseDshLine, sessionFiles as dshSessionFiles } from '../src/sources/dsh.js';
 import { readLines } from '../src/sources/files.js';
+import { withHome } from './helpers.js';
 import { collectEvents as collectGeminiEvents } from '../src/sources/gemini-cli.js';
 
 /**
@@ -37,23 +38,20 @@ test('labels all sources with a verified parser', () => {
 
 test('raises a structured error when a detected source cannot be read', async () => {
   const empty = mkdtempSync(path.join(os.tmpdir(), 'tokenpenny-home-'));
-  const prev = process.env.HOME;
-  process.env.HOME = empty;
   const source = SOURCES[0];
   const originalDetected = source.isDetected;
   const originalCollect = source.collectEvents;
   source.isDetected = async () => true;
   source.collectEvents = async () => { throw new Error('fixture read failed'); };
   try {
-    await assert.rejects(loadEvents(), (error) => {
+    await withHome(empty, () => assert.rejects(loadEvents(), (error) => {
       assert.ok(error instanceof SourceLoadError);
       assert.deepEqual(error.failures, ['claude-code: fixture read failed']);
       return true;
-    });
+    }));
   } finally {
     source.isDetected = originalDetected;
     source.collectEvents = originalCollect;
-    process.env.HOME = prev;
     rmSync(empty, { recursive: true, force: true });
   }
 });
@@ -93,36 +91,30 @@ test('dedupeEvents keeps the final streamed chunk with highest output tokens', (
 
 test('detects nothing when HOME is empty', async () => {
   const empty = mkdtempSync(path.join(os.tmpdir(), 'tokenpenny-home-'));
-  const prev = process.env.HOME;
-  process.env.HOME = empty;
   try {
-    const infos = await detectSources();
+    const infos = await withHome(empty, () => detectSources());
     assert.deepEqual(infos.map((i) => i.detected), [false, false, false, false, false]);
   } finally {
-    process.env.HOME = prev;
     rmSync(empty, { recursive: true, force: true });
   }
 });
 
 test('detects each agent by its data dir', async () => {
   const home = mkdtempSync(path.join(os.tmpdir(), 'tokenpenny-home-'));
-  const prev = process.env.HOME;
-  process.env.HOME = home;
   try {
     for (const rel of [
-      '.claude/projects',
-      '.codex/sessions',
+      path.join('.claude', 'projects'),
+      path.join('.codex', 'sessions'),
       '.dsh',
       path.join('.local', 'share', 'opencode'),
       path.join('.gemini', 'tmp'),
     ]) {
       mkdirSync(path.join(home, rel), { recursive: true });
     }
-    const infos = await detectSources();
+    const infos = await withHome(home, () => detectSources());
     assert.deepEqual(infos.map((i) => i.detected), [true, true, true, true, true]);
     assert.equal(infos.find((i) => i.id === 'opencode')!.dataDir, path.join(home, '.local', 'share', 'opencode'));
   } finally {
-    process.env.HOME = prev;
     rmSync(home, { recursive: true, force: true });
   }
 });

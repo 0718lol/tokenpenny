@@ -31,6 +31,10 @@ interface RawAssistantLine {
       output_tokens?: number;
       cache_read_input_tokens?: number;
       cache_creation_input_tokens?: number;
+      cache_creation?: {
+        ephemeral_5m_input_tokens?: number;
+        ephemeral_1h_input_tokens?: number;
+      };
     };
   };
 }
@@ -57,6 +61,12 @@ export function parseLine(line: string, source = 'claude-code'): UsageEvent | nu
     cacheReadTokens: u.cache_read_input_tokens ?? 0,
     cacheWriteTokens: u.cache_creation_input_tokens ?? 0,
   };
+  // 1h cache writes cost 2x input vs 1.25x for 5m; keep them apart for pricing.
+  const oneHour = u.cache_creation?.ephemeral_1h_input_tokens;
+  if (typeof oneHour === 'number' && oneHour > 0) {
+    e.cacheWrite1hTokens = Math.min(oneHour, e.cacheWriteTokens || oneHour);
+    if (!e.cacheWriteTokens) e.cacheWriteTokens = oneHour + (u.cache_creation?.ephemeral_5m_input_tokens ?? 0);
+  }
   // Skip lines with no billable tokens (API errors, empty pings).
   const sum = e.inputTokens + e.outputTokens + e.cacheReadTokens + e.cacheWriteTokens;
   return sum > 0 && e.timestamp ? e : null;

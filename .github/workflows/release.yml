@@ -17,19 +17,29 @@ jobs:
         with:
           node-version: 24
           registry-url: https://registry.npmjs.org
+      # Trusted Publishing (OIDC, no stored token) needs npm >= 11.5.1.
+      - run: npm install -g npm@^11.5.1
       - run: npm ci
       - run: npm run build
       - run: npm test
+      - name: Check tag matches package.json version
+        run: |
+          VERSION=$(node -p "require('./package.json').version")
+          if [ "v${VERSION}" != "${GITHUB_REF_NAME}" ]; then
+            echo "::error::tag ${GITHUB_REF_NAME} does not match package.json version ${VERSION}"
+            exit 1
+          fi
       - name: Publish to npm if version not yet published
         # Uses npm OIDC trusted publishing; no long-lived npm token.
-        # Package must have a Trusted Publisher configured on npmjs.com.
+        # Package must have a Trusted Publisher configured on npmjs.com
+        # (repo 0718lol/tokenpenny, workflow release.yml).
         run: |
           VERSION=$(node -p "require('./package.json').version")
           if npm view "tokenpenny@${VERSION}" version >/dev/null 2>&1; then
             echo "tokenpenny@${VERSION} is already published on npm; skipping npm publish."
-          else
-            npm publish --provenance --access public
+            exit 0
           fi
+          npm publish --provenance --access public
 
   github-release:
     runs-on: ubuntu-latest

@@ -38,6 +38,7 @@ program
   .option('-p, --project <name>', 'filter to one project (folder name or full path)')
   .option('-t, --top <n>', 'show only the top n rows')
   .option('--json', 'output JSON instead of a table')
+  .option('--csv', 'output CSV (raw numbers) instead of a table')
   .option('--strict', 'fail (exit 2) instead of showing partial data when a source cannot be read')
   .action((opts) => report(opts));
 
@@ -47,6 +48,7 @@ program
   .option('-s, --since <period>', 'time window: 7d, 30d, 90d, YYYY-MM-DD, or all', '30d')
   .option('-t, --top <n>', 'show only the n most recent blocks')
   .option('--json', 'output JSON instead of a table')
+  .option('--csv', 'output CSV (raw numbers) instead of a table')
   .option('--strict', 'fail (exit 2) instead of showing partial data when a source cannot be read')
   .action((opts) => blocks(opts));
 

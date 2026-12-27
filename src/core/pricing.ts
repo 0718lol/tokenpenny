@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { loadConfig } from './config.js';
 
 /**
  * List prices in USD per 1M tokens.
@@ -19,20 +19,40 @@ import { fileURLToPath } from 'node:url';
  * never guess.
  */
 
-export interface ModelPrice {
-  input: number;
-  output: number;
+export interface TierPrice {
+  input?: number;
+  output?: number;
   cacheRead?: number;
   cacheWrite?: number;
 }
 
+export interface ModelPrice {
+  input: number;
+  output: number;
+  cacheRead?: number;
+  /** 5-minute (default) cache write */
+  cacheWrite?: number;
+  /** 1-hour cache write; falls back to cacheWrite when absent */
+  cacheWrite1h?: number;
+  /**
+   * Long-context tier: when a request's prompt (input + cache read + cache
+   * write) exceeds 200k tokens, the whole request is billed at these rates;
+   * missing fields fall back to the base price.
+   */
+  above200k?: TierPrice;
+}
+
+/** Prompt size above which `above200k` rates apply (provider convention). */
+export const LONG_CONTEXT_THRESHOLD = 200_000;
+
 const PRICES: Array<{ match: RegExp; price: ModelPrice }> = [
   // Opus 4.5+ dropped from $15/$75 to $5/$25; check newer minor versions before legacy Opus 4/4.1.
-  { match: /^claude-opus-4[.-](?:[5-9]|\d{2,})(?:$|[.-])/, price: { input: 5, output: 25, cacheRead: 0.5, cacheWrite: 6.25 } },
-  { match: /^claude-opus-4(?:$|-(?:0|1|2025)(?:$|-))/, price: { input: 15, output: 75, cacheRead: 1.5, cacheWrite: 18.75 } },
-  { match: /^claude-sonnet-4/, price: { input: 3, output: 15, cacheRead: 0.3, cacheWrite: 3.75 } },
-  { match: /^claude-haiku-4/, price: { input: 1, output: 5, cacheRead: 0.1, cacheWrite: 1.25 } },
-  { match: /^claude-3-5-haiku/, price: { input: 0.8, output: 4, cacheRead: 0.08, cacheWrite: 1 } },
+  // Anthropic: 5m cache write = 1.25x input, 1h cache write = 2x input, read = 0.1x.
+  { match: /^claude-opus-4[.-](?:[5-9]|\d{2,})(?:$|[.-])/, price: { input: 5, output: 25, cacheRead: 0.5, cacheWrite: 6.25, cacheWrite1h: 10 } },
+  { match: /^claude-opus-4(?:$|-(?:0|1|2025)(?:$|-))/, price: { input: 15, output: 75, cacheRead: 1.5, cacheWrite: 18.75, cacheWrite1h: 30 } },
+  { match: /^claude-sonnet-4/, price: { input: 3, output: 15, cacheRead: 0.3, cacheWrite: 3.75, cacheWrite1h: 6 } },
+  { match: /^claude-haiku-4/, price: { input: 1, output: 5, cacheRead: 0.1, cacheWrite: 1.25, cacheWrite1h: 2 } },
+  { match: /^claude-3-5-haiku/, price: { input: 0.8, output: 4, cacheRead: 0.08, cacheWrite: 1, cacheWrite1h: 1.6 } },
 ];
 
 interface SnapshotEntry {
@@ -40,6 +60,8 @@ interface SnapshotEntry {
   output?: number;
   cacheRead?: number;
   cacheWrite?: number;
+  cacheWrite1h?: number;
+  above200k?: TierPrice;
 }
 
 const SNAPSHOT_PATH = path.join(
@@ -129,6 +151,8 @@ function toModelPrice(e: SnapshotEntry): ModelPrice | null {
   };
   if (e.cacheRead != null) price.cacheRead = e.cacheRead;
   if (e.cacheWrite != null) price.cacheWrite = e.cacheWrite;
+  if (e.cacheWrite1h != null) price.cacheWrite1h = e.cacheWrite1h;
+  if (e.above200k && Object.keys(e.above200k).length > 0) price.above200k = { ...e.above200k };
   return price;
 }
 
@@ -172,29 +196,24 @@ let overrides: Map<string, ModelPrice> | undefined;
 function loadOverrides(): Map<string, ModelPrice> {
   if (overrides !== undefined) return overrides;
   overrides = new Map();
-  for (const file of [path.join(process.cwd(), '.tokenpenny.json'), path.join(os.homedir(), '.tokenpenny.json')]) {
-    try {
-      const parsed = JSON.parse(readFileSync(file, 'utf8')) as {
-        prices?: Record<string, ModelPrice>;
-      };
-      for (const [model, price] of Object.entries(parsed.prices ?? {})) {
-        if (!price || typeof price !== 'object') continue;
-        const input = finiteNonNegative(price.input);
-        const output = finiteNonNegative(price.output);
-        if (input === undefined && output === undefined) continue;
-        const cacheRead = finiteNonNegative(price.cacheRead);
-        const cacheWrite = finiteNonNegative(price.cacheWrite);
-        overrides.set(model, {
-          input: input ?? 0,
-          output: output ?? 0,
-          ...(cacheRead !== undefined && { cacheRead }),
-          ...(cacheWrite !== undefined && { cacheWrite }),
-        });
-      }
-      break; // first existing config wins
-    } catch {
-      // missing or invalid — try the next location
-    }
+  const prices = loadConfig().prices;
+  if (!prices || typeof prices !== 'object') return overrides;
+  for (const [model, raw] of Object.entries(prices)) {
+    if (!raw || typeof raw !== 'object') continue;
+    const price = raw as Record<string, unknown>;
+    const input = finiteNonNegative(price.input);
+    const output = finiteNonNegative(price.output);
+    if (input === undefined && output === undefined) continue;
+    const cacheRead = finiteNonNegative(price.cacheRead);
+    const cacheWrite = finiteNonNegative(price.cacheWrite);
+    const cacheWrite1h = finiteNonNegative(price.cacheWrite1h);
+    overrides.set(model, {
+      input: input ?? 0,
+      output: output ?? 0,
+      ...(cacheRead !== undefined && { cacheRead }),
+      ...(cacheWrite !== undefined && { cacheWrite }),
+      ...(cacheWrite1h !== undefined && { cacheWrite1h }),
+    });
   }
   return overrides;
 }
@@ -211,15 +230,28 @@ export function eventCost(e: {
   outputTokens: number;
   cacheReadTokens: number;
   cacheWriteTokens: number;
+  cacheWrite1hTokens?: number;
 }): number | null {
-  const price = priceFor(e.model);
-  if (!price) return null;
-  const m = 1e6;
+  const base = priceFor(e.model);
+  if (!base) return null;
+
+  // Long-context requests are billed entirely at the higher tier.
+  const prompt = e.inputTokens + e.cacheReadTokens + e.cacheWriteTokens;
+  const tier = prompt > LONG_CONTEXT_THRESHOLD ? base.above200k : undefined;
+  const input = tier?.input ?? base.input;
+  const output = tier?.output ?? base.output;
+  const cacheRead = tier?.cacheRead ?? base.cacheRead ?? 0;
+  const cacheWrite5m = tier?.cacheWrite ?? base.cacheWrite ?? 0;
+  const cacheWrite1h = base.cacheWrite1h ?? cacheWrite5m;
+
+  const oneHour = Math.min(Math.max(e.cacheWrite1hTokens ?? 0, 0), e.cacheWriteTokens);
+  const fiveMin = e.cacheWriteTokens - oneHour;
   return (
-    (e.inputTokens * price.input +
-      e.outputTokens * price.output +
-      e.cacheReadTokens * (price.cacheRead ?? 0) +
-      e.cacheWriteTokens * (price.cacheWrite ?? 0)) /
-    m
+    (e.inputTokens * input +
+      e.outputTokens * output +
+      e.cacheReadTokens * cacheRead +
+      fiveMin * cacheWrite5m +
+      oneHour * cacheWrite1h) /
+    1e6
   );
 }

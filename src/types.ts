@@ -14,6 +14,12 @@ export interface UsageEvent {
   outputTokens: number;
   cacheReadTokens: number;
   cacheWriteTokens: number;
+  /**
+   * Part of cacheWriteTokens written to the 1-hour cache (Anthropic
+   * `cache_creation.ephemeral_1h_input_tokens`), billed at a higher rate than
+   * the default 5-minute cache. Absent/0 means all writes were 5-minute.
+   */
+  cacheWrite1hTokens?: number;
   /** Filled by PR attribution (enrichWithPRs) — absent unless --by pr */
   prNumber?: number | null;
   prTitle?: string | null;
