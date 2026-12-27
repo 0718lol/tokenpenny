@@ -1,7 +1,7 @@
 import os from 'node:os';
 import path from 'node:path';
 import type { UsageEvent } from '../types.js';
-import { listFiles, pathExists, readLines } from './files.js';
+import { cachedParse, listFiles, pathExists, readLines } from './files.js';
 
 /**
  * Parser for Codex (OpenAI) session rollouts under ~/.codex/sessions/.
@@ -18,8 +18,13 @@ import { listFiles, pathExists, readLines } from './files.js';
  * (unlike Claude Code), so the two are split apart to normalize into
  * UsageEvent, where inputTokens excludes cache.
  *
- * Known limitation: resumed threads may replay history into a new rollout
- * file, which can double-count turns from before the resume. Not yet deduped.
+ * Resumed / forked threads can replay earlier history into a new rollout
+ * file, possibly with fresh line timestamps. A replayed token_count carries
+ * the same cumulative total_token_usage AND the same last_token_usage as the
+ * original, and a genuine cumulative total never repeats once usage grows, so
+ * that pair is a timestamp-independent fingerprint: collectEvents keeps the
+ * first occurrence (files are read in path order, i.e. oldest first) and
+ * drops the replays.
  */
 
 export function defaultDataDir(): string {
@@ -35,6 +40,8 @@ interface RolloutState {
   cwd: string | null;
   model: string | null;
   lastTotalKey?: string | null;
+  /** Fingerprint of the last emitted event, for cross-file replay dedupe. */
+  lastUsageKey?: string | null;
 }
 
 function totalUsageKey(t: TokenUsage | undefined): string | null {
@@ -94,6 +101,11 @@ export function parseLine(line: string, state: RolloutState, source = 'codex'): 
     const sum = e.inputTokens + e.outputTokens + e.cacheReadTokens + e.cacheWriteTokens;
     if (sum > 0 && e.timestamp) {
       if (totalKey !== null) state.lastTotalKey = totalKey;
+      const lastKey = totalUsageKey(u);
+      // Only fingerprint when the cumulative total is meaningful (non-zero).
+      state.lastUsageKey = totalKey !== null && (d.payload.info?.total_token_usage?.total_tokens ?? 0) > 0
+        ? `${totalKey}|${lastKey}`
+        : null;
       return e;
     }
     return null;
@@ -129,18 +141,39 @@ interface RolloutLine {
 export async function collectEvents(dataDir: string = defaultDataDir()): Promise<UsageEvent[]> {
   const files = await listFiles(dataDir, (name) => name.endsWith('.jsonl'));
   const events: UsageEvent[] = [];
+  const seen = new Set<string>(); // usage fingerprints across all rollout files
   for (const file of files) {
-    const state: RolloutState = { sessionId: null, cwd: null, model: null };
-    const fileEvents: UsageEvent[] = [];
+    let parsed: ParsedEvent[];
     try {
-      for await (const line of readLines(file)) {
-        const e = parseLine(line, state);
-        if (e) fileEvents.push(e);
-      }
+      parsed = await cachedParse('codex', file, parseFile);
     } catch {
       continue; // file vanished or became unreadable mid-scan: skip it whole
     }
-    events.push(...fileEvents);
+    // Dedupe runs on every call (cheap) so cached files still see replays.
+    const fileKeys = new Set<string>();
+    for (const { event, key } of parsed) {
+      if (key) {
+        if (seen.has(key) || fileKeys.has(key)) continue; // replayed history
+        fileKeys.add(key);
+      }
+      events.push(event);
+    }
+    for (const key of fileKeys) seen.add(key);
   }
   return events;
+}
+
+interface ParsedEvent {
+  event: UsageEvent;
+  key: string | null;
+}
+
+async function parseFile(file: string): Promise<ParsedEvent[]> {
+  const state: RolloutState = { sessionId: null, cwd: null, model: null };
+  const out: ParsedEvent[] = [];
+  for await (const line of readLines(file)) {
+    const event = parseLine(line, state);
+    if (event) out.push({ event, key: state.lastUsageKey ?? null });
+  }
+  return out;
 }

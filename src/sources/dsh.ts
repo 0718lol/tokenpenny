@@ -5,7 +5,7 @@ import zlib from 'node:zlib';
 import os from 'node:os';
 import path from 'node:path';
 import type { UsageEvent } from '../types.js';
-import { listFiles, pathExists, readLines } from './files.js';
+import { cachedParse, listFiles, pathExists, readLines } from './files.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -117,11 +117,17 @@ async function* lines(file: string): AsyncGenerator<string> {
 export async function collectEvents(dataDir: string = defaultDataDir()): Promise<UsageEvent[]> {
   const events: UsageEvent[] = [];
   for (const file of await sessionFiles(dataDir)) {
-    const session = path.basename(file).replace(SESSION_FILE, '');
-    for await (const line of lines(file)) {
-      const event = parseLine(line, session);
-      if (event) events.push(event);
-    }
+    events.push(...(await cachedParse('dsh', file, parseFile)));
   }
   return events;
+}
+
+async function parseFile(file: string): Promise<UsageEvent[]> {
+  const session = path.basename(file).replace(SESSION_FILE, '');
+  const out: UsageEvent[] = [];
+  for await (const line of lines(file)) {
+    const event = parseLine(line, session);
+    if (event) out.push(event);
+  }
+  return out;
 }

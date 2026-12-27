@@ -23,9 +23,31 @@ function json(value: unknown): Record<string, unknown> | null {
 }
 
 /** Uses node:sqlite when available (Node 22+); no native dependency is required. */
+type SqliteModule = { DatabaseSync: new (file: string) => any };
+let sqlite: Promise<SqliteModule> | null = null;
+
+/**
+ * node:sqlite prints "ExperimentalWarning: SQLite is an experimental feature"
+ * on first load, which is noise for a CLI user. Silence exactly that warning
+ * while importing; every other warning still goes through.
+ */
+function loadSqlite(): Promise<SqliteModule> {
+  if (sqlite) return sqlite;
+  const dynamicImport = Function('return import("node:sqlite")') as () => Promise<SqliteModule>;
+  const original = process.emitWarning;
+  process.emitWarning = function (this: unknown, warning: string | Error, ...rest: unknown[]) {
+    const message = typeof warning === 'string' ? warning : warning?.message;
+    if (typeof message === 'string' && /SQLite is an experimental feature/i.test(message)) return;
+    return (original as (...args: unknown[]) => void).call(process, warning, ...rest);
+  } as typeof process.emitWarning;
+  sqlite = dynamicImport().finally(() => {
+    process.emitWarning = original;
+  });
+  return sqlite;
+}
+
 async function readDatabase(file: string): Promise<UsageEvent[]> {
-  const dynamicImport = Function('return import("node:sqlite")') as () => Promise<{ DatabaseSync: new (file: string) => any }>;
-  const { DatabaseSync } = await dynamicImport();
+  const { DatabaseSync } = await loadSqlite();
   const db = new DatabaseSync(file);
   try {
     const rows = db.prepare(`SELECT m.id, m.session_id, m.time_created, m.data, s.directory

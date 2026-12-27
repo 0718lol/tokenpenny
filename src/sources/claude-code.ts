@@ -1,7 +1,7 @@
 import os from 'node:os';
 import path from 'node:path';
 import type { UsageEvent } from '../types.js';
-import { listFiles, readLines } from './files.js';
+import { cachedParse, listFiles, readLines } from './files.js';
 
 /**
  * Parser for Claude Code session transcripts under ~/.claude/projects/.
@@ -66,16 +66,20 @@ export async function collectEvents(dataDir: string = defaultDataDir()): Promise
   const files = await listFiles(dataDir, (name) => name.endsWith('.jsonl'));
   const events: UsageEvent[] = [];
   for (const file of files) {
-    const fileEvents: UsageEvent[] = [];
     try {
-      for await (const line of readLines(file)) {
-        const e = parseLine(line);
-        if (e) fileEvents.push(e);
-      }
+      events.push(...(await cachedParse('claude-code', file, parseFile)));
     } catch {
       continue; // file vanished or became unreadable mid-scan: skip it whole
     }
-    events.push(...fileEvents);
   }
   return events;
+}
+
+async function parseFile(file: string): Promise<UsageEvent[]> {
+  const out: UsageEvent[] = [];
+  for await (const line of readLines(file)) {
+    const e = parseLine(line);
+    if (e) out.push(e);
+  }
+  return out;
 }

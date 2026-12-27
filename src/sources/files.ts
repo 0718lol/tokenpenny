@@ -43,6 +43,34 @@ export async function listFiles(dir: string, match: (name: string) => boolean, o
   return out;
 }
 
+interface CacheEntry {
+  mtimeMs: number;
+  size: number;
+  value: unknown;
+}
+const parseCache = new Map<string, CacheEntry>();
+
+/**
+ * Parse `file` with `parse`, reusing the previous result while the file's
+ * mtime and size are unchanged. One-shot commands pay only a stat per file;
+ * long-running `watch` stops re-reading every session log on every tick.
+ * `namespace` keeps different parsers of the same file apart.
+ */
+export async function cachedParse<T>(namespace: string, file: string, parse: (file: string) => Promise<T>): Promise<T> {
+  const stat = await fs.stat(file);
+  const key = `${namespace}\0${file}`;
+  const hit = parseCache.get(key);
+  if (hit && hit.mtimeMs === stat.mtimeMs && hit.size === stat.size) return hit.value as T;
+  const value = await parse(file);
+  parseCache.set(key, { mtimeMs: stat.mtimeMs, size: stat.size, value });
+  return value;
+}
+
+/** Drop cached parses (tests, or to force a full re-read). */
+export function clearParseCache(): void {
+  parseCache.clear();
+}
+
 /**
  * Stream a text file line by line without loading it into memory, so
  * multi-GB session logs stay cheap. Blank lines are skipped.

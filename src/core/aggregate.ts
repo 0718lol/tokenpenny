@@ -43,16 +43,24 @@ export function groupKey(e: UsageEvent, groupBy: GroupBy): string {
   }
 }
 
+/** Last path segment, for POSIX (/a/b) and Windows (C:\a\b, \\server\share\b) paths alike. */
 export function projectBasename(projectPath: string): string {
-  const parts = projectPath.split('/').filter(Boolean);
+  const parts = projectPath.split(/[\\/]+/).filter(Boolean);
   return parts[parts.length - 1] ?? projectPath;
+}
+
+/** Comparable form of a path: forward slashes, no trailing slash, case-folded on Windows drives. */
+function normalizePath(p: string): string {
+  let out = p.replace(/\\/g, '/').replace(/\/+$/, '');
+  if (/^[A-Za-z]:\//.test(out) || out.startsWith('//')) out = out.toLowerCase();
+  return out;
 }
 
 /** Keep only events from one project, matched by folder name or full path. */
 export function filterProject(events: UsageEvent[], project: string): UsageEvent[] {
   return events.filter((e) => {
     if (!e.projectPath) return false;
-    return projectBasename(e.projectPath) === project || e.projectPath === project;
+    return projectBasename(e.projectPath) === project || normalizePath(e.projectPath) === normalizePath(project);
   });
 }
 
